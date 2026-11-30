@@ -1,0 +1,26 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Generated data - rebuilt by `python -m statpivot generate` and `python -m statpivot trawl`
+data/
+
+# Runtime configuration and secrets - NEVER commit these.
+# Copy .env.example / config.example.yaml and keep the copies outside version control.
+.env
+.env.*
+!.env.example
+config.local.yaml
+config.*.local.yaml
+secrets/
+*.pem
+*.crt
+*.key
+
+# Audit logs and the triage state database (contain user decisions and prompts)
+audit/
+state/
+*.sqlite
+*.sqlite3

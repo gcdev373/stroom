@@ -1,0 +1,101 @@
+# Light curation layer over the ontology inferred from the event-logging JSON Schema.
+#
+# The schema tells us which entity roles exist (user, device, system, location, group, object, ...) and every
+# path at which they appear. This file only:
+#   * picks the canonical schema path(s) that a role is read from when events are flattened into columns;
+#   * names the few dimensions that are not in the event schema at all (marked curated_only), e.g. the feed;
+#   * says which dimensions statistics are computed for, and which are counted distinctly;
+#   * declares peer attributes (what makes two entities "similar") and which actions represent change.
+# Every schema path and action named here is validated against the schema; a typo fails the build.
+# Its size is reported in data/entity-map.json as evidence for "little manual curation".
+
+dimensions:
+  user:
+    kind: entity
+    role: user
+    column: user_id
+    paths: [EventSource.User.Id]
+    peer_attribute: user_department
+    description: The user who performed the action.
+  user_department:
+    kind: attribute
+    role: group
+    column: user_department
+    paths: [EventSource.User.Groups.Group.Id]
+    description: The user's department (first group membership).
+  device:
+    kind: entity
+    role: device
+    column: device_host
+    paths: [EventSource.Device.HostName]
+    peer_attribute: device_site
+    description: The host the event generator runs on.
+  device_site:
+    kind: attribute
+    role: location
+    column: device_site
+    paths: [EventSource.Device.Location.Site]
+    description: Site of the generating device.
+  client_ip:
+    kind: attribute
+    role: device
+    column: client_ip
+    paths: [EventSource.Client.IPAddress]
+    description: The client device's IP address.
+  system:
+    kind: entity
+    role: system
+    column: system_name
+    paths: [EventSource.System.Name]
+    peer_attribute: system_environment
+    description: The service or system that produced the event.
+  system_environment:
+    kind: attribute
+    role: system
+    column: system_environment
+    paths: [EventSource.System.Environment]
+    description: Environment of the system (e.g. Production).
+  object:
+    kind: entity
+    role: object
+    column: object_name
+    paths:
+      - EventDetail.View.MultiObject.Document.Name
+      - EventDetail.Export.Source.Object.Name
+      - EventDetail.Update.After.Configuration.Name
+      - EventDetail.Create.MultiObject.Object.Name
+    description: The resource, document or configuration item acted upon.
+  action:
+    kind: action
+    column: action
+    description: The EventDetail action element (View, Export, Authenticate, ...).
+  event_type:
+    kind: attribute
+    column: type_id
+    paths: [EventDetail.TypeId]
+    description: The source system's own event type id.
+  outcome_success:
+    kind: attribute
+    column: outcome_success
+    paths: [EventDetail.Authenticate.Outcome.Success]
+    description: Whether the action succeeded.
+  # --- Dimensions about the data source itself; not part of the event schema ---
+  feed:
+    kind: source
+    column: feed
+    curated_only: true
+    description: The ingest feed the event arrived on (a data source is just another entity).
+  generator:
+    kind: source
+    column: generator
+    paths: [EventSource.Generator]
+    description: The component that generated the event.
+
+# Statistics are generated for each of these entity dimensions, crossed with action.
+stat_entities: [system, user, device, feed]
+
+# Distinct counts are computed of these dimensions within each (entity, action) series.
+distinct_of: [user, device, object]
+
+# Actions whose events represent change (used for "what changed just before?").
+change_actions: [Update, Install, Uninstall, Authorise]

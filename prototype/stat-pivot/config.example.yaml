@@ -1,0 +1,24 @@
+# Example configuration file for the stat-pivot prototype.
+#
+# Point STATPIVOT_CONFIG at a copy of this file held OUTSIDE version control
+# (e.g. /etc/statpivot/config.yaml or config.local.yaml, which is git-ignored).
+# Environment variables override anything set here.
+#
+# Prefer supplying the API key via LLM_API_KEY or LLM_API_KEY_FILE rather than in this file.
+# `api_key_file` is supported here for platforms that mount secrets as files.
+
+llm:
+  base_url: https://llm-proxy.example.invalid/v1   # placeholder
+  model: replace-with-proxy-model-alias            # placeholder
+  # api_key_file: /run/secrets/llm_api_key
+  reasoning_effort_assess: medium
+  reasoning_effort_propose: low
+  max_context_tokens: 200000
+  timeout_s: 120
+  # ca_bundle: /etc/statpivot/ca/internal-ca.pem
+
+paths:
+  data_dir: ./data
+  state_db: ./state/state.sqlite
+  audit_dir: ./audit
+  # schema_dir: ../../../event-json/schema
