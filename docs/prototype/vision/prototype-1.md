@@ -125,3 +125,4 @@ A reporting service normally serves around **200 distinct users a day**. On Tues
 - A large number of statistics can be generated and kept without cost or noise becoming a problem.
 - At least one outlier-scoring approach produces a short, relevant list.
 - AI explanations and named pivots measurably shorten the time it takes a user to understand an outlier.
+- Security must be considered although not all security features need to be delivered immediately.
