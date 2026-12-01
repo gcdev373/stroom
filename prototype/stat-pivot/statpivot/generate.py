@@ -18,13 +18,14 @@ from typing import Any, Iterator
 
 import duckdb
 
-from statpivot import world
+from statpivot import gen_security, world
 from statpivot.world import ActionMix, SystemSpec
 
 COLUMNS = [
     "event_id", "event_time", "receipt_time", "feed", "generator", "system_name", "system_environment",
     "device_host", "device_site", "client_ip", "user_id", "user_department", "action", "type_id",
     "object_type", "object_name", "outcome_success", "description",
+    "src_host", "dest_host", "dest_port", "src_ip", "command", "logon_reason", "logon_type", "alert_severity",
 ]
 
 
@@ -75,23 +76,33 @@ class Generator:
         late = self.stories["late_feed"]
         if feed == "FEED-APPS" and late.start <= event_time < late.end:
             median = 2700.0
+        scan = self.stories["scan_and_pivot"]
+        if feed == "FEED-NET" and scan.start <= event_time < scan.end + timedelta(hours=1):
+            median = 1200.0                      # the network feed backed up while the attack was running
         delay = median * math.exp(self.rng.gauss(0, 0.5))
         return event_time + timedelta(seconds=delay)
 
     def emit(self, spec: SystemSpec, event_time: datetime, user: str, action: str, type_id: str,
              object_type: str | None, object_name: str | None, success: bool = True,
-             description: str | None = None) -> None:
-        """Record one event, applying feed-level effects (outage, latency)."""
+             description: str | None = None, **extra: Any) -> None:
+        """Record one event, applying feed-level effects (outage, latency).
+
+        ``extra`` carries the network, process and authentication detail columns (src_host, dest_host, dest_port,
+        src_ip, command, logon_reason, logon_type, alert_severity) and may override the device and client address.
+        """
         outage = self.stories["feed_outage"]
         if spec.feed == "FEED-IDP" and outage.start <= event_time < outage.end:
             return  # the forwarder was down: the event happened but was never received
         self._next_id += 1
-        department = self.department.get(user, "Service Accounts" if user.startswith("svc") else "IT")
+        department = (None if user is None else
+                      self.department.get(user, "Service Accounts" if user.startswith("svc") else "IT"))
         self.rows.append([
             f"e{self._next_id:08d}", event_time, self._receipt(spec.feed, event_time), spec.feed,
             spec.generator, spec.name, "Production", self.rng.choice(spec.hosts), spec.site,
-            self.client_ip.get(user, "10.250.0.10"), user, department, action, type_id, object_type,
-            object_name, success, description,
+            extra.get("client_ip") or self.client_ip.get(user, "10.250.0.10"), user, department, action, type_id,
+            object_type, object_name, success, description,
+            extra.get("src_host"), extra.get("dest_host"), extra.get("dest_port"), extra.get("src_ip"),
+            extra.get("command"), extra.get("logon_reason"), extra.get("logon_type"), extra.get("alert_severity"),
         ])
 
     # ------------------------------------------------------------------ behaviour
@@ -105,10 +116,13 @@ class Generator:
                 active_today |= self._system_day(spec, day)
             self._identity_day(day, active_today)
             self._admin_changes(day)
+            gen_security.background(self, day)
         self._reporting_spike()
         self._slow_exfil()
         self._new_event_type()
         self._night_exports()
+        gen_security.scan_and_pivot(self)
+        gen_security.password_spray(self)
 
     def _system_day(self, spec: SystemSpec, day: datetime) -> set[str]:
         probability = spec.weekday_active if day.weekday() < 5 else spec.weekend_active
@@ -130,7 +144,9 @@ class Generator:
             for _ in range(1 + self._poisson(0.6)):
                 success = self.rng.random() > 0.03
                 self.emit(world.IDENTITY, self._time_in_day(day), user, "Authenticate",
-                          "Logon" if success else "LogonFailed", "Object", None, success)
+                          "Logon" if success else "LogonFailed", "Object", None, success,
+                          src_ip=self.client_ip.get(user, "10.250.0.10"), logon_type="Interactive",
+                          logon_reason=None if success else "IncorrectPassword")
 
     def _admin_changes(self, day: datetime) -> None:
         """Routine change background, so 'what changed just before?' has a baseline too."""

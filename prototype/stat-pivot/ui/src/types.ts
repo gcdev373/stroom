@@ -173,6 +173,19 @@ export interface Evidence {
 
 export interface ChangeRecord { time: string; user: string; system: string; description: string | null; near: boolean }
 
+export interface ChainStage { stage: string; time: string; finding_id: string; kind: string; entity: string; what: string }
+
+export interface AttackChain {
+  stages: ChainStage[];
+  scanner: { host: string; ports: number | null; hosts: number | null } | null;
+  targets: string[];
+  account: { user: string; from: string | null; failures: number; time: string } | null;
+  spray: { address: string; accounts: number } | null;
+  commands: string[];
+  exfil: { from: string; to: string; connections: number } | null;
+  alert: { time: string; received: string; what: string; late_minutes: number } | null;
+}
+
 export interface Incident {
   incident_id: string;
   rank: number;
@@ -198,6 +211,7 @@ export interface Incident {
   change_record: ChangeRecord | null;
   recent_changes: ChangeRecord[];
   evidence: Evidence;
+  chain: AttackChain | null;
   primary: { kind: string; entity_dim: string; entity: string; action: string; measure: string; bucket: string; grain: string; value: number; expected: number | null; score: number };
 }
 

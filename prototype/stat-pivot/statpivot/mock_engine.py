@@ -125,6 +125,38 @@ def _plan(f: dict[str, Any], has_health_issue: bool) -> tuple[str, list[dict[str
             f"expected ({ratio})"), hyps, steps
 
 
+def _chain_hypotheses(chain: dict[str, Any], cited) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Explanations and deeper steps for an attack chain, judged from the stages the statistics found."""
+    stages = {s["stage"] for s in chain["stages"]}
+    account, scanner = chain.get("account") or {}, chain.get("scanner") or {}
+    # Evidence of a sequence: several kill-chain stages, or a spray across many accounts that ended in one success.
+    sequence = len(stages) >= 2 or bool((chain.get("spray") or {}).get("accounts", 0) >= 10 and account)
+    hyps = [
+        {"id": "h1", "statement": "Authorised security testing or a vulnerability scan", "kind": "routine",
+         "status": "ruled_out" if (chain.get("account") and chain.get("commands")) else "open",
+         "evidence": cited("reach", "commands")},
+        {"id": "h2", "statement": ("A compromised host is being used to reach a server and its credentials"
+                                    if scanner else "An account has been compromised by password spraying"),
+         "kind": "concerning", "status": "supported" if sequence else "open",
+         "evidence": cited("reach", "account", "commands", "accounts_tried", "usual_source")},
+    ]
+    if chain.get("exfil"):
+        hyps.append({"id": "h3", "statement": "Data is being taken out of the estate", "kind": "concerning",
+                     "status": "supported", "evidence": cited("outbound")})
+    steps = []
+    if account.get("user"):
+        steps.append({"tests": ["h2"], "spec": spec(
+            f"Has {account['user']} used these systems before?", "A service account that suddenly acts interactively "
+            "from a workstation is unusual.", "history", [("user", "eq", [account["user"]])], -24 * 21, 24, "count",
+            ["src_ip"], limit=10)})
+    if scanner.get("host"):
+        steps.append({"tests": ["h2"], "spec": spec(
+            f"Who else uses {scanner['host']}?", "Whether the host is shared or belongs to one person.", "who_else",
+            [("src_host", "eq", [scanner["host"]]), ("action", "eq", ["Authenticate"])], -24 * 21, 24, "count",
+            ["user"], limit=10)})
+    return hyps, steps
+
+
 def _from_incident(context: dict[str, Any]) -> dict[str, Any]:
     """An assessment written from an incident and its automatic pivots, as the model would do with that evidence.
 
@@ -139,7 +171,10 @@ def _from_incident(context: dict[str, Any]) -> dict[str, Any]:
                "mean 'we cannot see' rather than 'nothing happened'." for h in context.get("source_health", [])[:2]]
     ev, category = inc["evidence"], inc["category"]
     no_precedent = "no precedent" in (pivots.get("precedents") or pivots.get("history") or {}).get("takeaway", "")
-    if category == "security" and inc.get("actor"):
+    chain = inc.get("chain")
+    if chain:
+        hyps, steps = _chain_hypotheses(chain, cited)
+    elif category == "security" and inc.get("actor"):
         actor = inc["actor"]
         hyps = [
             {"id": "h1", "statement": f"{actor} is doing planned bulk work (a migration, audit or hand-over)",

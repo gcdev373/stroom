@@ -50,7 +50,8 @@ def test_overview_groups_by_category_and_orders_by_concern(client):
     overview = client.get("/api/overview").json()
     cards = {card["category"]: card for card in overview["categories"]}
     assert set(cards) == {"security", "service_usage", "operational_change", "data_source"}
-    assert cards["security"]["top"][0]["headline"].startswith("u0117")
+    security = [i["headline"] for i in cards["security"]["top"]]
+    assert security[0].startswith("wks-0412 scanned") and any(h.startswith("u0117") for h in security)
     assert cards["data_source"]["high"] >= 1 and overview["source_health"]
     scores = [i["concern_score"] for i in client.get("/api/incidents").json()]
     assert scores == sorted(scores, reverse=True)
@@ -82,7 +83,9 @@ def test_reporting_incident_already_shows_what_changed(client):
     view = client.get(f"/api/incidents/{incident['incident_id']}").json()
     changed = next(p for p in view["auto_pivots"] if p["key"] == "what_changed")
     assert "Sales KPI" in changed["takeaway"]
-    assert next(p for p in view["auto_pivots"] if p["key"] == "departments")["row_count"] == 8
+    departments = {row["user_department"] for row in
+                   next(p for p in view["auto_pivots"] if p["key"] == "departments")["rows"]}
+    assert len(departments - {"IT"}) == 8                       # every business department, plus the admin who changed it
 
 
 @pytest.mark.slow

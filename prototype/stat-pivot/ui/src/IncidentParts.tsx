@@ -28,6 +28,37 @@ export function Story({ incident }: { incident: Incident }) {
   );
 }
 
+const STAGES = ['Reconnaissance', 'Credential access', 'Execution', 'Exfiltration', 'Detection'];
+
+/** The kill chain as a sequence: which stages the statistics found, with the time of each. */
+export function ChainTimeline({ incident }: { incident: Incident }) {
+  const chain = incident.chain;
+  if (!chain) return null;
+  const found = new Map(chain.stages.map((s) => [s.stage, s]));
+  if (chain.exfil) found.set('Exfiltration', { stage: 'Exfiltration', time: '', finding_id: '', kind: 'exfil', entity: chain.exfil.to, what: `${chain.exfil.connections} outbound connections to ${chain.exfil.to}` });
+  return (
+    <section className="panel chain" aria-label="Attack chain">
+      <h3>The sequence</h3>
+      <ol className="stages">
+        {STAGES.map((name) => {
+          const stage = found.get(name);
+          return (
+            <li key={name} className={stage ? 'seen' : 'unseen'}>
+              <strong>{name}</strong>
+              <span>{stage ? stage.what : 'not seen'}</span>
+              {stage && stage.time && <span className="muted small">{when(stage.time)}</span>}
+            </li>
+          );
+        })}
+      </ol>
+      {chain.alert && chain.alert.late_minutes >= 5 && (
+        <p className="muted small">The alert reached the log {chain.alert.late_minutes} minutes after it happened: the
+          data source was running late, so a quiet period here should not be read as nothing happening.</p>
+      )}
+    </section>
+  );
+}
+
 export function WhoIsInvolved({ incident }: { incident: Incident }) {
   const e = incident.evidence;
   return (

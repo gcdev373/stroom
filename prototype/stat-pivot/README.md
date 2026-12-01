@@ -29,7 +29,7 @@ Nothing here is wired into the Gradle build.
 cd prototype/stat-pivot
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m statpivot build          # entity map + 6 weeks of synthetic events + trawl (~10 s)
-.venv/bin/python -m pytest -q                # 70 tests, ~85 s
+.venv/bin/python -m pytest -q                # 82 tests, ~2 min
 
 (cd ui && npm ci && npm run build)            # builds ui/dist, served by the backend
 .venv/bin/python -m statpivot serve           # http://127.0.0.1:8765 (loopback only by default)
@@ -158,6 +158,29 @@ Defined in `statpivot/world.py`, all in the final two weeks:
 | u0117 slowly exporting more restricted Document Store folders | user drift |
 | New `BulkAmendPayment` event type on Payroll | new value + Payroll Update spike |
 | FEED-APPS receipt delay ~45 minutes for four hours | feed latency; overlapping findings marked degraded |
+| u0117 exports 28 restricted folders between 02:10 and 03:40 on a Saturday | one-actor security incident: off-hours, objects no peer touches |
+| wks-0412 scans ~600 ports on srv-fin-01 and sweeps 40 hosts; `svc-backup` then fails three logons from it and succeeds, elevates, runs `whoami`/`net`/`certutil`/encoded `powershell`/`sc`, installs a service and sends data to an outside address; the IDS alert reaches the log 23 minutes late | **one attack-chain incident** in kill-chain order, the top incident on the page |
+| 203.0.113.77 tries two passwords against each of 25 accounts at 03:00; `u0233` then logs on from it, an address never used for them, and exports 12 folders | **a second chain**: spray then a success from a new source |
+
+### Cyber-security incidents
+
+A scan, a password spray and a failed-then-successful logon are statements about a *source* and how many distinct
+things it touched, so they are invisible as a volume change on the system that logged them. `statpivot/netdetect.py`
+therefore attributes to the source (`src_host` or `src_ip`) and uses distinct counts across a relationship:
+
+* **fan-out**: distinct destination ports (scan) or hosts (sweep) per source per hour, against that source's own
+  history, which is zero for almost every workstation;
+* **spray**: distinct accounts failed per source address per hour;
+* **compromise**: an account's success after a run of failures, or from an external address it has never used;
+* **rare command**: a command never seen on that host before the evaluation window.
+
+`statpivot/chain.py` then joins findings that share a host, address or account within a few hours into **one
+incident**, orders its stages (reconnaissance, credential access, execution, exfiltration, detection), and writes the
+story from the events: "wks-0412 scanned 602 ports on srv-fin-01, svc-backup then logged on from wks-0412 after 3
+failed attempts and ran 5 commands never seen on that server." The firewall's volume spike is the *symptom* of the
+scan and is folded into it rather than listed as a separate "feed volume rose" finding. The incident page shows the
+sequence as five stages, and its automatic pivots ask what else the source touched, what the account did, what ran
+on the target, and where the data went.
 
 ## Loading the same data into Stroom
 

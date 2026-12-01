@@ -181,8 +181,133 @@ def _system_plan(incident: dict[str, Any], from_h: float, to_h: float, day: str,
     return [who, changes, history]
 
 
+def _spread_takeaway(rows, _overlay) -> str:
+    if not rows:
+        return "No connections recorded."
+    by_dest: dict[str, float] = {}
+    for row in rows:
+        by_dest[str(row.get("dest_host"))] = by_dest.get(str(row.get("dest_host")), 0.0) + _num(row)
+    top = max(by_dest, key=lambda name: by_dest[name])
+    ports = len({row.get("dest_port") for row in rows if row.get("dest_host") == top})
+    return (f"{sum(by_dest.values()):,.0f} connection attempts to {len(by_dest)} destinations; "
+            f"{by_dest[top]:,.0f} of them to {top} across {ports} different ports.")
+
+
+def _commands_takeaway(rows, _overlay) -> str:
+    totals: dict[str, float] = {}
+    for row in rows:
+        totals[str(row.get("command"))] = totals.get(str(row.get("command")), 0.0) + _num(row)
+    if not totals:
+        return "No commands recorded in the window."
+    names = ", ".join(sorted(totals, key=lambda name: (totals[name], name))[:8])
+    return f"{len(totals)} distinct commands ran: {names}."
+
+
+def usual_source_takeaway(address: str | None) -> Callable:
+    def make(rows, _overlay):
+        totals = {str(r.get("src_ip")): _num(r) for r in rows}
+        if not totals:
+            return "No earlier logons."
+        total = sum(totals.values())
+        usual, usual_n = max(totals.items(), key=lambda item: item[1])
+        if address and address not in totals:
+            return f"Always from {usual} ({usual_n / total:.0%}); {address} has never been used before."
+        mine = totals.get(address or "", 0)
+        # The window includes the incident's own logons, so a new address can already hold a few percent of it.
+        if address and mine / total < 0.2:
+            return (f"Usually {usual} ({usual_n / total:.0%}); {address} is unusual for them "
+                    f"({mine:,.0f} of {total:,.0f} events, all in this incident).")
+        return f"{len(totals)} sources; the usual is {usual} ({usual_n / total:.0%})."
+    return make
+
+
+def tried_takeaway(rows, _overlay) -> str:
+    users = {str(r.get("user")) for r in rows}
+    failed = sum(_num(r) for r in rows if str(r.get("event_type")) == "LogonFailed")
+    succeeded = sum(_num(r) for r in rows if str(r.get("event_type")) == "Logon")
+    if not rows:
+        return "No attempts recorded."
+    return (f"{len(users)} accounts tried, {failed:,.0f} failures and {succeeded:,.0f} success"
+            f"{'es' if succeeded != 1 else ''}.")
+
+
+def _outbound_takeaway(rows, _overlay) -> str:
+    series = _series(rows)
+    if not series:
+        return "Nothing left the estate in the window."
+    label, total = series[0]
+    return f"{total:,.0f} connections to {label}, an address outside the estate."
+
+
+def _chain_plan(incident: dict[str, Any], from_h: float, to_h: float, day: str) -> list[AutoStep]:
+    """Pivots for an attack chain: the source's reach, the account's activity, the commands, the outbound traffic."""
+    chain = incident["chain"]
+    scanner = (chain.get("scanner") or {}).get("host")
+    account = (chain.get("account") or {}).get("user")
+    target = (chain["targets"] or [None])[0]
+    wide = (from_h - 2, to_h + 4)
+    steps: list[AutoStep] = []
+    if scanner:
+        steps.append(AutoStep("reach", spec(
+            "What else did the source touch?", f"Everything {scanner} connected to in the incident window.",
+            "same_time", [("src_host", "eq", [scanner])], wide[0], wide[1], "count", ["dest_host", "dest_port"],
+            view="table", limit=15), _spread_takeaway))
+    if account:
+        steps.append(AutoStep("account", spec(
+            f"What did {account} do?", "Every action by the account, to see what it did after logging on.",
+            "same_time", [("user", "eq", [account])], wide[0], wide[1], "count", ["system", "action"],
+            view="table", limit=15), count_rows_takeaway("kinds of activity", "Nothing else in this window.")))
+    if target:
+        steps.append(AutoStep("commands", spec(
+            f"What ran on {target}?", "The commands executed on the target, to see which are unusual.", "same_time",
+            [("action", "eq", ["Process"]), ("dest_host", "eq", [target])], wide[0], wide[1], "count",
+            ["command", "user"], view="table", limit=30), _commands_takeaway))
+        steps.append(AutoStep("outbound", spec(
+            "Where did data go?", f"Connections from {target} to addresses outside the estate.", "breakdown",
+            [("src_host", "eq", [target]), ("action", "eq", ["Network"])], wide[0], wide[1], "count", ["dest_host"],
+            view="bar", limit=8), _outbound_takeaway))
+    if scanner:
+        steps.append(AutoStep("history", spec(
+            "Has this host scanned before?", f"Earlier network activity from {scanner}.", "history",
+            [("src_host", "eq", [scanner])], -24 * 21, to_h + 24, "distinct:object", [], "day", view="timeline",
+            limit=60), precedents_takeaway(day)))
+    return steps
+
+
+def _spray_plan(incident: dict[str, Any], from_h: float, to_h: float, day: str) -> list[AutoStep]:
+    """Pivots for a spray followed by a success."""
+    chain = incident["chain"]
+    address = (chain.get("spray") or {}).get("address") or (chain.get("account") or {}).get("from")
+    account = (chain.get("account") or {}).get("user")
+    wide = (from_h - 2, to_h + 3)
+    steps = []
+    if address:
+        steps.append(AutoStep("accounts_tried", spec(
+            "Which accounts were tried?", f"Logon attempts from {address}.", "who_else",
+            [("src_ip", "eq", [address]), ("action", "eq", ["Authenticate"])], wide[0], wide[1], "count",
+            ["user", "event_type"], view="table", limit=60), tried_takeaway))
+    if account:
+        steps.append(AutoStep("account", spec(
+            f"What did {account} do afterwards?", "What the account did once the logon succeeded.", "same_time",
+            [("user", "eq", [account])], wide[0], wide[1] + 2, "count", ["system", "action"], view="table", limit=12),
+            count_rows_takeaway("kinds of activity", "Nothing else in this window.")))
+        steps.append(AutoStep("usual_source", spec(
+            "Where do they usually log on from?", f"{account}'s logon sources over three weeks, to see whether this "
+            "address is new.", "history", [("user", "eq", [account]), ("action", "eq", ["Authenticate"])],
+            -24 * 21, to_h + 12, "count", ["src_ip"], view="bar", limit=8), usual_source_takeaway(address)))
+    return steps
+
+
 def plan(incident: dict[str, Any]) -> list[AutoStep]:
     """The pivots to run for an incident, chosen from its shape. At most :data:`MAX_AUTO_PIVOTS`."""
+    if incident.get("chain"):
+        from_h, to_h = _span_hours(incident)
+        day = str(incident["primary"]["bucket"])[:10]
+        chain = incident["chain"]
+        steps = (_chain_plan(incident, from_h, to_h, day) if chain.get("scanner")
+                 else _spray_plan(incident, from_h, to_h, day))
+        if steps:
+            return steps[:MAX_AUTO_PIVOTS]
     p = incident["primary"]
     action = p["action"] if p["action"] not in ("*", None) else None
     action_filter = [("action", "eq", [action])] if action else []

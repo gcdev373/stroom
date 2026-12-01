@@ -28,12 +28,13 @@ import duckdb
 
 from statpivot.contrib import build_contributions
 from statpivot.incidents import build_incidents, incident_json
+from statpivot.netdetect import NetSettings, build_all as build_net_detectors
 from statpivot.ontology import EntityMap
 
 GRANULARITIES = ("hour", "day")
 HOURLY_MAX_CARDINALITY = 50   # entity dims with more members than this get daily statistics only
 DELAY_MEASURE = "receipt_delay_s"
-DIM_WEIGHT = {"feed": 1.0, "system": 1.0, "user": 0.9, "device": 0.6}
+DIM_WEIGHT = {"feed": 1.0, "system": 1.0, "user": 0.9, "device": 0.6, "host": 1.0, "address": 1.0}
 DOWN_DIMS = ("feed", "system", "device")   # a drop is only interesting for these; users simply have quiet days
 
 
@@ -334,7 +335,7 @@ class Trawler:
                        AND measure = '{DELAY_MEASURE}')
             SELECT c.feed, c.bucket, c.value AS events, c.expected AS expected_events, d.delay_s,
                    d.expected_delay_s,
-                   CASE WHEN c.value = 0 AND c.expected >= 5 THEN 'silent'
+                   CASE WHEN c.value = 0 AND c.expected >= 10 THEN 'silent'
                         WHEN c.z <= -{s.z_threshold} THEN 'low'
                         WHEN d.delay_z >= {s.z_threshold}
                              AND d.delay_s - d.expected_delay_s >= {s.min_delay_delta_s} THEN 'late'
@@ -411,6 +412,27 @@ class Trawler:
             SELECT 'off_hours', 'day', 'user', user_id, action, 'count', day, n, 0, NULL, NULL, NULL, NULL, NULL,
                    NULL, least(4 + 2 * ln(1 + n), 14), CAST(NULL AS VARCHAR)
             FROM off_hours
+            UNION ALL
+            SELECT pattern, 'hour', 'host', src_host, 'Network', CASE WHEN pattern = 'port_scan' THEN 'distinct_port'
+                                                                       ELSE 'distinct_host' END,
+                   hour, CASE WHEN pattern = 'port_scan' THEN ports ELSE hosts END, 0, NULL, NULL, NULL, NULL, NULL,
+                   NULL, least(8 + 2 * ln(1 + CASE WHEN pattern = 'port_scan' THEN ports ELSE hosts END), 24),
+                   CAST(NULL AS VARCHAR)
+            FROM fanout
+            UNION ALL
+            SELECT 'spray', 'hour', 'address', src_ip, 'Authenticate', 'distinct_account', hour, accounts, 0, NULL,
+                   NULL, NULL, NULL, NULL, NULL, least(10 + 2 * ln(1 + accounts), 26), CAST(NULL AS VARCHAR)
+            FROM spray
+            UNION ALL
+            SELECT 'compromise', 'hour', 'user', user_id, 'Authenticate', 'count', date_trunc('hour', event_time),
+                   recent_failures + 1, 0, NULL, NULL, NULL, NULL, NULL, NULL,
+                   CASE WHEN external THEN 22 ELSE 14 END + least(recent_failures, 6), src_ip
+            FROM compromise
+            UNION ALL
+            SELECT 'rare_command', 'hour', 'host', dest_host, 'Process', 'new_command',
+                   date_trunc('hour', first_seen), runs, 0, NULL, NULL, NULL, NULL, NULL, NULL,
+                   least(9 + 3 * ln(1 + runs), 18), command
+            FROM rare_commands
             UNION ALL
             SELECT 'new_value', 'hour', 'system', entity, action, 'new_' || value_dim,
                    date_trunc('hour', first_seen), events, 0, NULL, NULL, NULL, NULL, NULL, NULL,
@@ -539,6 +561,7 @@ class Trawler:
         self.build_source_health()
         self.contrib_report = build_contributions(self.con, self.entity_map)
         self.build_off_hours()
+        self.net_settings = build_net_detectors(self.con, self.settings.eval_days, NetSettings())
         self.build_candidates()
         self.build_findings()
         self.apply_known_behaviours(rules or [])

@@ -84,6 +84,50 @@ dimensions:
     column: outcome_success
     paths: [EventDetail.Authenticate.Outcome.Success]
     description: Whether the action succeeded.
+  # --- Network, process and authentication detail (the cyber-security view of the same events) ---
+  src_host:
+    kind: attribute
+    role: device
+    column: src_host
+    paths: [EventDetail.Network.Connect.Source.Device.HostName]
+    description: The host that initiated a network connection or logon (the possible scanner or attacker).
+  dest_host:
+    kind: attribute
+    role: device
+    column: dest_host
+    paths: [EventDetail.Network.Connect.Destination.Device.HostName]
+    description: The host a connection or logon was directed at.
+  dest_port:
+    kind: attribute
+    column: dest_port
+    paths: [EventDetail.Network.Connect.Destination.Port]
+    description: The destination port of a connection.
+  src_ip:
+    kind: attribute
+    role: device
+    column: src_ip
+    paths: [EventSource.Client.IPAddress]
+    description: The IP address a request or logon came from.
+  command:
+    kind: attribute
+    column: command
+    paths: [EventDetail.Process.Command]
+    description: The command executed by a process event. Untrusted text.
+  logon_reason:
+    kind: attribute
+    column: logon_reason
+    paths: [EventDetail.Authenticate.Outcome.Reason]
+    description: Why a logon failed (IncorrectPassword, AccountLocked, ...).
+  logon_type:
+    kind: attribute
+    column: logon_type
+    paths: [EventDetail.Authenticate.LogonType]
+    description: How a logon was made (Interactive, Network, RemoteInteractive, ...).
+  alert_severity:
+    kind: attribute
+    column: alert_severity
+    paths: [EventDetail.Alert.Severity]
+    description: Severity of a security alert (Info, Minor, Major, Critical).
   # --- Dimensions about the data source itself; not part of the event schema ---
   feed:
     kind: source

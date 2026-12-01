@@ -28,6 +28,7 @@ ONE_ACTOR_MAX_USERS = 3                # ... or there are at most this many user
 FEW_ACTORS_MAX = 15                    # up to this many distinct users is "a few"
 TOP_CONTRIBUTORS = 5
 MIN_EVENTS_FOR_SHAPE = 3
+MIN_HISTORY_DAYS = 10                  # active days an actor needs before "new to them" is meaningful
 
 
 def build_contributions(con: duckdb.DuckDBPyConnection, entity_map: EntityMap) -> dict[str, Any]:
@@ -38,7 +39,8 @@ def build_contributions(con: duckdb.DuckDBPyConnection, entity_map: EntityMap) -
         SELECT {col['feed']} AS feed, {col['system']} AS system, {col['device']} AS device,
                action, coalesce({col['event_type']}, '') AS type_id, {col['user']} AS user_id, {col['user_department']} AS department,
                coalesce({col['object']}, '') AS object, date_trunc('hour', event_time) AS hour,
-               count(*) AS events
+               coalesce(src_host, '') AS src_host, coalesce(dest_host, '') AS dest_host,
+               coalesce(src_ip, '') AS src_ip, coalesce(command, '') AS command, count(*) AS events
         FROM events GROUP BY ALL""")
     rows = con.execute("SELECT count(*) FROM contrib").fetchone()[0]
     if rows > CONTRIB_MAX_ROWS:
@@ -48,7 +50,8 @@ def build_contributions(con: duckdb.DuckDBPyConnection, entity_map: EntityMap) -
 
 
 # Columns of ``contrib`` that scope a finding of each entity dimension.
-_SCOPE_COLUMN = {"system": "system", "feed": "feed", "device": "device", "user": "user_id"}
+_SCOPE_COLUMN = {"system": "system", "feed": "feed", "device": "device", "user": "user_id", "host": "src_host",
+                 "address": "src_ip"}
 
 
 def _window(grain: str, kind: str) -> str:
@@ -121,8 +124,10 @@ def enrich_finding(con: duckdb.DuckDBPyConnection, finding: dict[str, Any]) -> d
                     for user, dept, n, objs, first, last in top]
     top_share = contributors[0]["share"] if contributors else 0.0
     shape = shape_of(users, top_share, events)
+    # A feed, or a source host or address, is not attributed to a user: the finding is already about the actor.
     actor = finding["entity"] if finding["entity_dim"] == "user" else (
-        contributors[0]["user"] if contributors and shape == "one_actor" else None)
+        contributors[0]["user"] if contributors and shape == "one_actor"
+        and finding["entity_dim"] in ("system", "device") else None)
     result: dict[str, Any] = {
         "events_in_window": events, "distinct_users": users, "distinct_objects": objects,
         "distinct_devices": devices, "active_start": str(totals[4]) if totals[4] else None,
@@ -159,10 +164,11 @@ def actor_features(con: duckdb.DuckDBPyConnection, finding: dict[str, Any], acto
         f"""SELECT DISTINCT object FROM contrib WHERE user_id <> ? AND hour < ?::TIMESTAMP{act_sql} AND object <> ''
               AND department = (SELECT any_value(department) FROM contrib WHERE user_id = ?)""",
         [actor, finding["bucket"]] + act_params + [actor]).fetchall()}
-    new_objects = [o for o in touched if o not in seen_before]
     prior_days = con.execute(
         f"SELECT count(DISTINCT date_trunc('day', hour)) FROM contrib WHERE user_id = ? AND hour < ?::TIMESTAMP{act_sql}",
         [actor, finding["bucket"]] + act_params).fetchone()[0]
+    # Novelty only means something against a real history: someone seen on three days has nothing to be new against.
+    new_objects = [o for o in touched if o not in seen_before] if prior_days >= MIN_HISTORY_DAYS else []
     return {
         "actor_events_in_window": int(in_window),
         "off_hours_score": off_hours_score(profile, hours),

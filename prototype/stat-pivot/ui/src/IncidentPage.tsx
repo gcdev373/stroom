@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { AssessmentPanel } from './Assessment';
 import { BaselineChart } from './charts';
 import { findingTitle, measureLabel } from './format';
-import { AutoPivotCard, Story, WhoIsInvolved } from './IncidentParts';
+import { AutoPivotCard, ChainTimeline, Story, WhoIsInvolved } from './IncidentParts';
 import { go } from './router';
 import { Triage } from './Triage';
 import type { AssessmentStatus, Ontology } from './types';
@@ -58,6 +58,7 @@ export function IncidentPage({ incidentId, step, ontology }: { incidentId: strin
     <div className="incident-page">
       <a href={`#/category/${incident.category}`} className="link">← {incident.category.replace('_', ' ')}</a>
       <Story incident={incident} />
+      <ChainTimeline incident={incident} />
       <div className="incident-grid">
         <WhoIsInvolved incident={incident} />
         <section className="panel">

@@ -9,7 +9,7 @@ from statpivot import world
 from statpivot.generate import Generator, to_event_logging
 from statpivot.trawl import Exclusion, Trawler
 
-TOP_N = 25
+INCIDENT_TOP_N = 10
 
 
 @pytest.fixture(scope="module")
@@ -42,11 +42,18 @@ def test_findings_list_is_short(built):
 def test_every_planted_story_is_found_in_the_top_findings(built, story):
     data_dir, _ = built
     expected = story.expected_finding
-    top = _findings(data_dir, f"rank <= {TOP_N}")
-    matches = [finding for finding in top
-               if finding["entity_dim"] == expected["entity_dim"] and finding["entity"] == expected["entity"]
-               and story.start - timedelta(days=1) <= finding["bucket"] <= story.end]
-    assert matches, f"{story.key} not in top {TOP_N}"
+    # A story is found when a finding for its entity sits in an incident that a person would be shown: raw finding
+    # ranks are a poor guide once one event produces many findings, so check the incident's concern and rank.
+    con = duckdb.connect()
+    rows = con.execute(f"""
+        SELECT i.rank, i.concern_level, f.bucket FROM '{data_dir / 'findings.parquet'}' f
+        JOIN '{data_dir / 'finding_incident.parquet'}' fi USING (finding_id)
+        JOIN '{data_dir / 'incidents.parquet'}' i USING (incident_id)
+        WHERE f.entity_dim = ? AND f.entity = ?""", [expected["entity_dim"], expected["entity"]]).fetchall()
+    matches = [(rank, level) for rank, level, bucket in rows
+               if story.start - timedelta(days=1) <= bucket <= story.end + timedelta(days=1)
+               and rank <= INCIDENT_TOP_N and level >= 3]
+    assert matches, f"{story.key} is not in an incident in the top {INCIDENT_TOP_N} with concern 3 or more: {rows}"
 
 
 @pytest.mark.slow
@@ -72,7 +79,7 @@ def test_source_health_marks_silent_and_late_hours(built):
 def test_known_behaviour_rule_suppresses_within_ceiling_and_resurfaces_above(entity_map, built, tmp_path):
     data_dir, _ = built
     spike = world.stories()[0]
-    rule = {"rule_id": "r1", "entity_dim": "system", "entity": "Reporting", "action": "View",
+    rule = {"rule_id": "r1", "entity_dim": "system", "entity": "Reporting",
             "measure": "distinct_user", "kind": "spike", "valid_from": str(spike.start - timedelta(days=1))}
     suppressed = Trawler(entity_map).run(data_dir / "events.parquet", tmp_path / "a",
                                          rules=[dict(rule, ceiling=2500)])

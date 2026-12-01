@@ -90,3 +90,12 @@ label.block { display: block; margin-top: 0.5rem; }
   display: inline-block; animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+
+/* ---- Attack chain: the kill-chain stages as a sequence ---- */
+.chain .stages { list-style: none; display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.5rem; padding: 0; margin: 0.5rem 0; }
+.chain .stages li { display: flex; flex-direction: column; gap: 0.15rem; padding: 0.5rem 0.6rem; border: 1px solid var(--line);
+  border-radius: 5px; background: #f7f9fc; position: relative; }
+.chain .stages li.seen { background: #fdecea; border-color: #e7b3ae; }
+.chain .stages li.unseen { color: var(--muted); }
+.chain .stages li:not(:last-child)::after { content: '›'; position: absolute; right: -0.55rem; top: 50%; transform: translateY(-50%); color: var(--muted); }
+@media (max-width: 900px) { .chain .stages { grid-template-columns: 1fr; } }

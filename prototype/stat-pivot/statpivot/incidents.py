@@ -20,10 +20,12 @@ from typing import Any
 
 import duckdb
 
+from statpivot.chain import NET_KINDS, chain_concern, chain_headline, chain_keys, chain_summary, is_chain_finding
 from statpivot.contrib import enrich_finding
 from statpivot.ontology import EntityMap
 
 GROUP_GAP = timedelta(hours=6)       # findings further apart than this are not the same incident
+CHAIN_GAP = timedelta(hours=3)       # ... except for an attack chain, whose stages are minutes apart
 CONCERN_LEVELS = [(80, 5), (45, 4), (25, 3), (12, 2), (0, 1)]
 
 
@@ -83,17 +85,27 @@ def related_keys(f: dict[str, Any], e: dict[str, Any], driver: str | None) -> se
 
 
 def group_findings(findings: list[dict[str, Any]], enrich: list[dict[str, Any]],
-                   drivers: list[str | None]) -> list[list[int]]:
-    """Group findings that are close in time and share a key, or that are the same actor behaving the same way."""
+                   drivers: list[str | None], chains: list[set[str]] | None = None) -> list[list[int]]:
+    """Group findings that are close in time and share a key, or that are the same actor behaving the same way.
+
+    ``chains`` holds each finding's relationship keys (hosts, addresses, accounts; see :mod:`statpivot.chain`). Two
+    findings that share one and are within the chain gap are the same attack, however different their entities.
+    """
     groups = _Groups(len(findings))
     windows = [finding_window(f) for f in findings]
-    keys = [related_keys(f, e, d) for f, e, d in zip(findings, enrich, drivers)]
-    actors = [e.get("actor") if f["kind"] in ACTOR_KINDS or f["entity_dim"] == "user" else None
-              for f, e in zip(findings, enrich)]
+    chains = chains or [set() for _ in findings]
+    # A finding with relationship keys joins only through them. Joining a chain through a shared system name would
+    # swallow an unrelated daily finding on that system (an outage the same morning) into the attack.
+    exclusive = [is_chain_finding(f) for f in findings]
+    keys = [c if (x and c) else related_keys(f, e, d) | c
+            for f, e, d, c, x in zip(findings, enrich, drivers, chains, exclusive)]
+    actors = [None if x else (e.get("actor") if f["kind"] in ACTOR_KINDS or f["entity_dim"] == "user" else None)
+              for f, e, x in zip(findings, enrich, exclusive)]
     for i in range(len(findings)):
         for j in range(i + 1, len(findings)):
             (si, ei), (sj, ej) = windows[i], windows[j]
-            close = si < ej + GROUP_GAP and sj < ei + GROUP_GAP
+            gap = CHAIN_GAP if chains[i] and chains[j] else GROUP_GAP
+            close = si < ej + gap and sj < ei + gap
             if close and keys[i] & keys[j]:
                 groups.union(i, j)
             elif actors[i] and actors[i] == actors[j]:
@@ -118,8 +130,9 @@ def choose_primary(members: list[dict[str, Any]], enrich: list[dict[str, Any]]) 
         f, e = members[i], enrich[i]
         actor_story = f["entity_dim"] == "user" or (e.get("actor") and f["kind"] in ACTOR_KINDS)
         new_type = f["kind"] == "new_value" and f["measure"] == "new_event_type"
-        rank = (0 if (actor_story and f["kind"] == "off_hours") else
-                1 if (actor_story and f["kind"] == "drift") or new_type else 2)
+        chain_head = f["kind"] in ("port_scan", "host_sweep", "spray")
+        rank = (0 if (actor_story and f["kind"] == "off_hours") or chain_head else
+                1 if (actor_story and f["kind"] == "drift") or new_type or f["kind"] in NET_KINDS else 2)
         return (rank, -float(f["score"]), PRIMARY_PRIORITY.get(f["kind"], 5))
     return min(range(len(members)), key=key)
 
@@ -130,7 +143,9 @@ def categorise(primary: dict[str, Any], e: dict[str, Any], members: list[dict[st
     secondary: list[str] = []
     kinds = {m["kind"] for m in members}
     degraded = any(m["source_health"] == "degraded" for m in members)
-    if primary["entity_dim"] == "feed":
+    if kinds & set(NET_KINDS):
+        category = "security"
+    elif primary["entity_dim"] == "feed":
         category = "data_source"
     elif primary["kind"] in ("off_hours", "drift") and e.get("actor"):
         category = "security"
@@ -211,12 +226,12 @@ def headline(primary: dict[str, Any], e: dict[str, Any], category: str) -> tuple
         dept = f" ({e['actor_department']})" if e.get("actor_department") else ""
         n, objs = e.get("actor_events_in_window", 0), e.get("objects_touched", 0)
         if kind == "off_hours":
-            text = (f"{actor}{dept} did {n:,.0f} {_plural(action)} on {systems or 'the system'} between {window} "
+            text = (f"{actor}{dept} did {n:,.0f} {_plural(action, n)} on {systems or 'the system'} between {window} "
                     f"on {when:%a %d %b}")
         elif kind == "drift":
             text = f"{actor}{dept} has been steadily increasing {_plural(action)} on {systems or 'the system'}"
         else:
-            text = f"{actor}{dept}: {n:,.0f} {_plural(action)} on {systems or 'the system'} ({window})"
+            text = f"{actor}{dept}: {n:,.0f} {_plural(action, n)} on {systems or 'the system'} ({window})"
         if e.get("off_hours_score", 0) >= 0.6:
             facts.append(f"Active at hours {_hours(e.get('window_hours', []))} - almost never before "
                          f"(unusualness {e['off_hours_score']:.0%})")
@@ -248,14 +263,17 @@ def headline(primary: dict[str, Any], e: dict[str, Any], category: str) -> tuple
             f"({primary['value']:,.0f} against ~{(primary['expected'] or 0):,.0f})."), facts
 
 
-_PLURAL = {"Search": "searches", "Authenticate": "authentications", "Create": "creates", "View": "views",
-           "Export": "exports", "Update": "updates", "Delete": "deletes"}
+_PLURAL = {"Search": "searches", "Authenticate": "logons", "Create": "creates", "View": "views",
+           "Export": "exports", "Update": "updates", "Delete": "deletes", "*": "actions", "activity": "actions",
+           "Network": "connections", "Process": "commands", "Install": "installs", "Alert": "alerts"}
 _PAST = {"Create": "created", "Export": "exported", "Update": "updated", "View": "viewed", "Search": "searched",
          "Delete": "deleted", "Authenticate": "authenticated"}
 
 
-def _plural(action: str) -> str:
-    return _PLURAL.get(action, action.lower() + "s")
+def _plural(action: str, count: float = 2) -> str:
+    """The plural of an action for a headline; a count of exactly one gets the singular ("1 logon", not "1 logons")."""
+    plural = _PLURAL.get(action, action.lower() + "s")
+    return plural[:-1] if count == 1 and plural.endswith("s") and not plural.endswith("ss") else plural
 
 
 def _past(action: str) -> str:
@@ -304,8 +322,9 @@ def build_incidents(con: duckdb.DuckDBPyConnection, entity_map: EntityMap,
     """Enrich, group and score findings. Returns (incidents ordered by concern, finding_id -> incident_id)."""
     enrich = [enrich_finding(con, f) for f in findings]
     drivers = [driver_system(con, f) for f in findings]
+    chains = [chain_keys(con, f) for f in findings]
     incidents: list[dict[str, Any]] = []
-    for indexes in group_findings(findings, enrich, drivers):
+    for indexes in group_findings(findings, enrich, drivers, chains):
         members = [findings[i] for i in indexes]
         member_enrich = [enrich[i] for i in indexes]
         p = choose_primary(members, member_enrich)
@@ -325,6 +344,10 @@ def build_incidents(con: duckdb.DuckDBPyConnection, entity_map: EntityMap,
         crit = max(crit, max((entity_map.criticality_of("system", s) for s in touched), default=0.0))
         score = concern_score(primary, e, members, crit, category, has_change=change is not None)
         text, facts = headline(primary, e, category)
+        chain = chain_summary(con, members)
+        if chain:
+            text, facts = chain_headline(chain)
+            score = chain_concern(chain, crit, score)
         if change:
             facts.append(f"Change shortly before: {change['user']} on {change['system']} at {change['time'][:16]}"
                          + (f" - {change['description']}" if change["description"] else ""))
@@ -342,7 +365,7 @@ def build_incidents(con: duckdb.DuckDBPyConnection, entity_map: EntityMap,
             "start": str(start), "end": str(end), "change_record": change, "recent_changes": changes,
             "source_degraded": any(m["source_health"] == "degraded" for m in members),
             "status": "open" if any(m["status"] != "suppressed" for m in members) else "suppressed",
-            "evidence": {k: v for k, v in e.items() if k != "systems"},
+            "evidence": {k: v for k, v in e.items() if k != "systems"}, "chain": chain,
             "primary": {k: primary[k] for k in ("kind", "entity_dim", "entity", "action", "measure", "bucket",
                                                 "grain", "value", "expected", "score")},
         })

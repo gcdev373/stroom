@@ -184,9 +184,17 @@ class Store:
             SELECT feed, status, min(bucket) AS start, max(bucket) + INTERVAL 1 HOUR AS "end", count(*) AS hours
             FROM bad GROUP BY feed, status, grp ORDER BY start""")
 
+    # Entity dimensions that findings use but that are named differently in the entity map: a scanning host is the
+    # ``src_host`` dimension, an address is ``src_ip``.
+    _FINDING_DIMENSIONS = {"host": "src_host", "address": "src_ip"}
+
+    def _entity_column(self, entity_dim: str) -> str:
+        """The events column for a finding's entity dimension."""
+        return self.entity_map.dimensions[self._FINDING_DIMENSIONS.get(entity_dim, entity_dim)].column
+
     def entity_profile(self, entity_dim: str, entity: str) -> dict[str, Any]:
         """What the model knows about an entity: volumes, actions, peer group, first and last seen."""
-        column = self.entity_map.dimensions[entity_dim].column
+        column = self._entity_column(entity_dim)
         summary = self.query(f"""
             SELECT count(*) AS events, min(event_time) AS first_seen, max(event_time) AS last_seen,
                    count(DISTINCT action) AS actions, count(DISTINCT feed) AS feeds
