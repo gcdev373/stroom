@@ -165,4 +165,13 @@ def stories(weeks: int = DEFAULT_WEEKS) -> list[Story]:
                    "a proxy queue backed up. Activity was normal; visibility was delayed."),
             expected_finding={"entity_dim": "feed", "entity": "FEED-APPS", "action": "*",
                               "measure": "receipt_delay"}, related=('FEED-APPS',)),
+        Story(
+            key="night_exports",
+            title="One user bulk-exports restricted folders in the middle of the night",
+            start=week_day(last, 5, 2, 10), end=week_day(last, 5, 3, 40),
+            truth=("u0117 (Sales) exported 28 restricted Document Store folders between 02:10 and 03:40 on the "
+                   "Saturday. They have never worked at that hour, no peer exports these folders, and nothing was "
+                   "announced. Concerning: possible account misuse or data exfiltration."),
+            expected_finding={"entity_dim": "user", "entity": "u0117", "action": "Export", "measure": "count"},
+            related=('u0117',)),
     ]

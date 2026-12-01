@@ -155,6 +155,13 @@ class EntityMap:
     change_actions: list[str]
     actions: list[str]
     curation_report: dict[str, Any]
+    categories: dict[str, dict[str, str]] = field(default_factory=dict)
+    criticality: dict[str, Any] = field(default_factory=dict)
+
+    def criticality_of(self, entity_dim: str, entity: str) -> float:
+        """How much an entity matters, 0-1, from the curation file."""
+        by_dim = self.criticality.get(entity_dim) or {}
+        return float(by_dim.get(entity, self.criticality.get("default", 0.5)))
 
     def columns(self) -> dict[str, str]:
         """Dimension name -> flattened column name."""
@@ -180,6 +187,7 @@ class EntityMap:
             "change_actions": self.change_actions,
             "actions": self.actions,
             "curation_report": self.curation_report,
+            "categories": self.categories,
         }
 
 
@@ -244,6 +252,8 @@ def build_entity_map(ontology: Ontology, curation_path: Path) -> EntityMap:
         change_actions=list(curation.get("change_actions", [])),
         actions=sorted(ontology.actions),
         curation_report=report,
+        categories=dict(curation.get("categories") or {}),
+        criticality=dict(curation.get("criticality") or {}),
     )
 
 

@@ -26,6 +26,8 @@ from typing import Any
 
 import duckdb
 
+from statpivot.contrib import build_contributions
+from statpivot.incidents import build_incidents, incident_json
 from statpivot.ontology import EntityMap
 
 GRANULARITIES = ("hour", "day")
@@ -51,6 +53,10 @@ class TrawlSettings:
     drift_z_threshold: float = 3.0
     drift_min_recent: float = 3.0
     new_value_learning_days: int = 14
+    night_end_hour: int = 6          # hours 00:00-05:59 are "night" for the off-hours statistic
+    night_min_events: int = 5        # an actor needs at least this many events at night in a day to be flagged
+    night_multiple: float = 3.0      # ... and at least this multiple of their own previous nightly maximum
+    night_min_history: int = 20
     spike_max_ratio: float = 1.5     # a spike must also exceed the recent maximum by this factor ...
     user_spike_max_ratio: float = 2.5  # ... and by more for users, whose activity is naturally bursty
     max_lookback_days: int = 28
@@ -340,6 +346,32 @@ class Trawler:
 
     # ------------------------------------------------------------------ findings
 
+    def build_off_hours(self) -> None:
+        """Actors doing bulk activity at hours they have (almost) never been active: the middle-of-the-night case.
+
+        A day qualifies when the actor has at least ``night_min_events`` events between midnight and
+        ``night_end_hour`` and that is several times the most they have ever done at night in a day. A share-of-history
+        test does not work here: ordinary people have a few percent of their activity at odd hours, so volume against
+        their own previous maximum is what separates a bulk night-time run from background.
+        """
+        s = self.settings
+        self._timed("off_hours", f"""
+            CREATE OR REPLACE TABLE off_hours AS
+            WITH nightly AS (
+              SELECT user_id, action, date_trunc('day', hour) AS day, sum(events) AS n FROM contrib
+              WHERE hour(hour) < {s.night_end_hour} GROUP BY ALL),
+            with_prior AS (
+              SELECT *, coalesce(max(n) OVER (PARTITION BY user_id, action ORDER BY day
+                                              ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0) AS prior_max
+              FROM nightly),
+            history AS (
+              SELECT user_id, action, sum(events) AS total, min(hour) AS first_hour FROM contrib GROUP BY ALL)
+            SELECT w.user_id, w.action, w.day, w.n, w.prior_max
+            FROM with_prior w JOIN history h USING (user_id, action)
+            WHERE w.day >= getvariable('data_end') - INTERVAL {s.eval_days - 1} DAY
+              AND w.n >= {s.night_min_events} AND w.n >= {s.night_multiple} * greatest(w.prior_max, 1)
+              AND h.total >= {s.night_min_history}""")
+
     def build_candidates(self) -> None:
         """Raw outlier candidates of four kinds, all restricted to the evaluation window."""
         s = self.settings
@@ -351,7 +383,8 @@ class Trawler:
                         WHEN z > 0 THEN 'spike' ELSE 'drop' END AS kind,
                    grain, entity_dim, entity, action, measure, bucket, value, expected, lower, upper, z,
                    peer_group, peer_median, peer_z,
-                   abs(z) + 0.5 * greatest(coalesce(peer_z, 0), 0) AS raw_score
+                   abs(z) + 0.5 * greatest(coalesce(peer_z, 0), 0) AS raw_score,
+                   CAST(NULL AS VARCHAR) AS subject
             FROM scored
             WHERE {window} AND n_hist >= 3 AND NOT excluded
               AND (
@@ -368,16 +401,20 @@ class Trawler:
                    AND value - expected >= {s.min_delay_delta_s}))
             UNION ALL
             SELECT 'drift', 'day', entity_dim, entity, action, measure, bucket, recent, ref_mean,
-                   NULL, NULL, drift_z, NULL, NULL, NULL, drift_z
+                   NULL, NULL, drift_z, NULL, NULL, NULL, drift_z, CAST(NULL AS VARCHAR)
             FROM drift
             WHERE {window} AND drift_z >= {s.drift_z_threshold} AND recent >= {s.drift_min_recent}
               AND recent >= 2 * ref_mean
               AND recent_median >= greatest(2 * ref_mean, {s.drift_min_recent} / 2)
               AND (peer_p90_recent IS NULL OR recent >= {s.drift_peer_ratio} * greatest(peer_p90_recent, 1))
             UNION ALL
+            SELECT 'off_hours', 'day', 'user', user_id, action, 'count', day, n, 0, NULL, NULL, NULL, NULL, NULL,
+                   NULL, least(4 + 2 * ln(1 + n), 14), CAST(NULL AS VARCHAR)
+            FROM off_hours
+            UNION ALL
             SELECT 'new_value', 'hour', 'system', entity, action, 'new_' || value_dim,
                    date_trunc('hour', first_seen), events, 0, NULL, NULL, NULL, NULL, NULL, NULL,
-                   least(4 + ln(1 + events) + ln(1 + users), 12)
+                   least(4 + ln(1 + events) + ln(1 + users), 12), new_value
             FROM new_values
             WHERE first_seen >= getvariable('data_end') - INTERVAL {s.eval_days - 1} DAY""")
 
@@ -417,7 +454,7 @@ class Trawler:
                        CASE WHEN g.kind = 'drift' THEN 'drift' ELSE strftime(g.day, '%Y-%m-%d') END)[:12]
                      AS finding_id,
                    g.kind, g.grain, g.entity_dim, g.entity, g.action, g.measure, g.bucket, g.value, g.expected,
-                   g.lower, g.upper, g.z, g.peer_group, g.peer_median, g.peer_z, g.support,
+                   g.lower, g.upper, g.z, g.peer_group, g.peer_median, g.peer_z, g.support, g.subject,
                    CASE WHEN g.entity_dim = 'feed' THEN 'source'
                         WHEN f.degraded_feeds IS NOT NULL THEN 'degraded' ELSE 'ok' END AS source_health,
                    f.degraded_feeds,
@@ -462,6 +499,31 @@ class Trawler:
                     suppressed_by = {_q(rule['rule_id'])}
                 WHERE status = 'open' AND {' AND '.join(conditions)}""")
 
+    def build_incident_tables(self) -> None:
+        """Group findings into incidents (see :mod:`statpivot.incidents`) and store them with their evidence."""
+        started = time.monotonic()
+        cursor = self.con.execute("SELECT * FROM findings ORDER BY rank")
+        names = [d[0] for d in cursor.description]
+        findings = [dict(zip(names, row)) for row in cursor.fetchall()]
+        for f in findings:
+            f["bucket"] = str(f["bucket"])
+        incidents, by_finding = build_incidents(self.con, self.entity_map, findings)
+        self.incidents = incidents
+        self.con.execute("CREATE OR REPLACE TABLE incidents (incident_id VARCHAR, rank INTEGER, category VARCHAR, "
+                         "concern_score DOUBLE, concern_level INTEGER, headline VARCHAR, status VARCHAR, "
+                         "source_degraded BOOLEAN, primary_finding_id VARCHAR, finding_count INTEGER, doc VARCHAR)")
+        if incidents:
+            self.con.executemany("INSERT INTO incidents VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+                (i["incident_id"], i["rank"], i["category"], i["concern_score"], i["concern_level"], i["headline"],
+                 i["status"], i["source_degraded"], i["primary_finding_id"], i["finding_count"], incident_json(i))
+                for i in incidents])
+        self.con.execute("CREATE OR REPLACE TABLE finding_incident (finding_id VARCHAR, incident_id VARCHAR, "
+                         "is_primary BOOLEAN)")
+        if by_finding:
+            self.con.executemany("INSERT INTO finding_incident VALUES (?, ?, ?)", [
+                (fid, v["incident_id"], v["primary"]) for fid, v in by_finding.items()])
+        self.timings["incidents"] = round(time.monotonic() - started, 3)
+
     # ------------------------------------------------------------------ run
 
     def run(self, events_path: Path, out_dir: Path, rules: list[dict[str, Any]] | None = None) -> TrawlResult:
@@ -475,9 +537,12 @@ class Trawler:
         self.build_drift()
         self.build_new_values()
         self.build_source_health()
+        self.contrib_report = build_contributions(self.con, self.entity_map)
+        self.build_off_hours()
         self.build_candidates()
         self.build_findings()
         self.apply_known_behaviours(rules or [])
+        self.build_incident_tables()
 
         out_dir.mkdir(parents=True, exist_ok=True)
         result = TrawlResult()
@@ -487,6 +552,9 @@ class Trawler:
             "source_health": "SELECT * FROM source_health ORDER BY feed, bucket",
             "peer_groups": "SELECT * FROM peer_groups",
             "new_values": "SELECT * FROM new_values",
+            "incidents": "SELECT * FROM incidents ORDER BY rank",
+            "finding_incident": "SELECT * FROM finding_incident",
+            "contrib": "SELECT * FROM contrib",
         }
         for name, sql in exports.items():
             path = out_dir / f"{name}.parquet"
@@ -516,6 +584,10 @@ class Trawler:
             "excluded_points": one("SELECT count(*) FROM dense WHERE excluded"),
             "candidates": one("SELECT count(*) FROM candidates"),
             "findings": one("SELECT count(*) FROM findings"),
+            "incidents": one("SELECT count(*) FROM incidents"),
+            "incidents_by_category": dict(self.con.execute(
+                "SELECT category, count(*) FROM incidents GROUP BY 1 ORDER BY 2 DESC").fetchall()),
+            "contrib_rows": getattr(self, "contrib_report", {}).get("contrib_rows"),
             "findings_by_status": by_status,
             "findings_by_kind": by_kind,
             "findings_per_eval_day": round(one("SELECT count(*) FROM findings WHERE status <> 'suppressed'")

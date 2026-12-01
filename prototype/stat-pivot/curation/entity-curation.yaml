@@ -104,3 +104,33 @@ distinct_of: [user, device, object]
 
 # Actions whose events represent change (used for "what changed just before?").
 change_actions: [Update, Install, Uninstall, Authorise]
+
+# Concern categories. A person (or a view) chooses the kinds of concern they care about. The trawler assigns one
+# primary category per incident from its shape; the batch triage step may re-classify within this list.
+categories:
+  security:
+    title: Security and misuse
+    description: An actor doing something unusual - off-hours bulk activity, objects nobody else touches, drift against peers.
+  service_usage:
+    title: Service usage
+    description: Demand on a system changed sharply and the cause is people rather than faults.
+  operational_change:
+    title: Operational change
+    description: Something changed in the estate - configuration, releases, new event types.
+  data_source:
+    title: Data source health
+    description: We cannot fully see - feeds silent, late or low, or their shape changed.
+
+# How much each entity matters (0-1). Feeds into the concern score; unlisted entities use `default`.
+criticality:
+  default: 0.5
+  system:
+    Payroll: 1.0
+    HR Portal: 0.9
+    Identity: 0.9
+    Document Store: 0.8
+    Reporting: 0.5
+    Ticketing: 0.3
+  feed:
+    FEED-IDP: 0.9
+    FEED-APPS: 0.7

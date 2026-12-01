@@ -108,6 +108,7 @@ class Generator:
         self._reporting_spike()
         self._slow_exfil()
         self._new_event_type()
+        self._night_exports()
 
     def _system_day(self, spec: SystemSpec, day: datetime) -> set[str]:
         probability = spec.weekday_active if day.weekday() < 5 else spec.weekend_active
@@ -171,6 +172,17 @@ class Generator:
                 folder = self.rng.choice(restricted)
                 self.emit(store, self._time_in_day(day), "u0117", "Export", "DownloadDocument", "Document",
                           folder)
+
+    def _night_exports(self) -> None:
+        """u0117 bulk-exports restricted folders at 02:10-03:40 on a Saturday: an actor, an object set and a time
+        that are all unusual for them, with the system-level volume still small."""
+        story = self.stories["night_exports"]
+        store = next(spec for spec in world.SYSTEMS if spec.name == "Document Store")
+        folders = [f"Folder {n:02d}" for n in range(41, 61)]
+        span = int((story.end - story.start).total_seconds())
+        for index in range(28):
+            when = story.start + timedelta(seconds=int(span * index / 28) + self.rng.randint(0, 60))
+            self.emit(store, when, "u0117", "Export", "DownloadDocument", "Document", folders[index % len(folders)])
 
     def _new_event_type(self) -> None:
         story = self.stories["new_event_type"]
