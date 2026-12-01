@@ -19,6 +19,7 @@ Nothing here is wired into the Gradle build.
 | 4. Pivot spec + compiler (validated against the entity map, parameterised read-only SQL) | done |
 | 5. AI triage loop: FastAPI backend, read-only tools, LLM engine + offline mock engine, triage state store | done |
 | 6. UI (React + Vite + Observable Plot): findings, triage, ghosted baseline, step cards, trail, decisions, rules | done |
+| 6b. Incidents, categories, concern ordering, sparse contributions, automatic pivots, instant page with background assessment | done |
 | 7. Evaluation and replay against the planted stories with the live model | next |
 | 8. Write-up for Stroom dashboards | next |
 
@@ -28,7 +29,7 @@ Nothing here is wired into the Gradle build.
 cd prototype/stat-pivot
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m statpivot build          # entity map + 6 weeks of synthetic events + trawl (~10 s)
-.venv/bin/python -m pytest -q                # 48 tests, ~50 s
+.venv/bin/python -m pytest -q                # 70 tests, ~85 s
 
 (cd ui && npm ci && npm run build)            # builds ui/dist, served by the backend
 .venv/bin/python -m statpivot serve           # http://127.0.0.1:8765 (loopback only by default)
@@ -42,25 +43,43 @@ the model. It is labelled "mock AI" in the UI. Supply the LLM settings at run ti
 
 ## Triage experience
 
-1. **Findings**: a ranked list with source-health badges, a "show suppressed" toggle and a "Re-trawl now" button
-   that applies the current rules.
-2. **Opening a finding** starts a session. The chart shows the actual series over the ghosted learned-normal band,
-   with the expected line, the peer median and out-of-band points marked. The assistant gives a first assessment:
-   what happened, how significant it is, possible explanations (routine, concerning, data quality), caveats (for
-   example "we cannot see" when a feed was degraded) and 3-5 **suggested next steps** chosen for this finding.
-3. **Suggested steps are pivot specs**: structured, validated against the entity map and compiled into
-   parameterised, read-only SQL. The model never writes SQL. Proposed steps are run in the background, so clicking
-   a card is instant.
-4. **Your own step** builds the same spec from dropdowns, so you can pivot on anything. You can also **ask** the
-   assistant a question in plain language.
-5. **"Update from evidence"** re-assesses: each explanation is marked supported, ruled out or open, with links to
-   the steps that show it.
-6. The **evidence trail** lists every step. Each view has its own URL, so the browser's back and forward buttons
-   walk the trail and any view can be shared.
+1. **Overview**: a card per *category of concern* (security and misuse, service usage, operational change, data
+   source health), each with its open and high-concern counts and its top incidents as plain-language headlines,
+   such as "u0117 (Sales) did 28 exports on Document Store between 02:00-04:00 on Sat 14 Nov". Concern is a shared
+   1-5 scale, so a quiet category is not pushed down by a noisy one. A banner shows feeds we cannot currently see.
+2. **Incidents, not findings.** One real event produces many findings (the Reporting spike is a system, two hosts, a
+   feed and a new object). They are grouped into one incident with a primary finding; when one user explains the
+   activity, the story is about the user, not the system. Incidents are ordered by a deterministic **concern score**
+   (how unusual, who is involved, when, how much the entity matters), so ordering never needs the model.
+3. **The incident page is instant.** It shows the headline, who is involved (the contributors, their shares and
+   departments, worked out by the statistics, with no pivot needed), the ghosted-baseline chart, and the **automatic
+   pivots**: the obvious first steps (has this happened before, what else was the user doing, what was touched, what
+   do peers do, what changed just before), chosen from the shape of the incident and run for you, each with a
+   one-line takeaway.
+4. **The assessment arrives afterwards, in the background.** The model is given the incident and the automatic
+   pivots in one message, so it needs one call and no tool rounds. It explains what happened, lists explanations
+   (routine, concerning, data quality) judged against that evidence, states caveats (for example "we cannot see"),
+   and suggests steps that go *deeper* than the ones already run. The page shows progress meanwhile, and a model
+   failure leaves everything else working. Assessments are cached per incident and data version.
+5. **Investigate further** opens a session whose trail already contains the automatic steps. Steps are pivot specs:
+   validated against the entity map and compiled to parameterised, read-only SQL (the model never writes SQL). You
+   can build your own step from dropdowns or ask the assistant a question, and **Update from evidence** re-judges each
+   explanation as supported, ruled out or open, linked to the steps that show it.
+6. The **evidence trail** lists every step. Each view has its own URL, so back and forward walk the trail.
 7. **Decision**: choose an outcome, optionally "Draft with AI", edit, and save with a rationale. Benign outcomes
    create a scoped known-behaviour rule (with a ceiling and an expiry), a baseline exclusion or a baseline reset.
    Escalation adds a watch annotation; data quality is recorded against the feed. Rules are append-only and
    versioned; revoking one needs a reason. Everything records the user. Changes apply on the next trawl.
+
+### How the statistics get to "who did it" without a pivot
+
+The dense, zero-filled series (feeds, systems, devices, users) say whether something that should be active has gone
+quiet. Below that, zero-filling explodes (a system x action x user x object x day cube is about 379 million cells), so
+the trawler also keeps a **sparse contribution table**: one row per non-zero (system, action, user, object, hour), about
+266,000 rows for the default world. For every finding it derives the top contributors and their shares, the number of
+distinct users, the **shape** (one actor, a few, broad), how unusual the hours are for that actor, which objects
+nobody in their department has touched, and the nearest change record. Whatever the statistics cannot show directly
+is answered by the automatic pivots.
 
 ### Security in this increment
 

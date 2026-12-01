@@ -152,9 +152,11 @@ def _from_incident(context: dict[str, Any]) -> dict[str, Any]:
             {"tests": ["h2"], "spec": spec("Which sessions and devices were used?", "Is it the usual device and "
                                            "location for this user?", "same_time", [("user", "eq", [actor])],
                                            -4, 24, "count", ["device", "client_ip"], limit=10)},
-            {"tests": ["h1", "h2"], "spec": spec("Did anyone else touch these objects?", "If only this user does, "
-                                                 "it is not shared work.", "who_else", [], -24 * 21, 24, "count",
-                                                 ["user"], limit=10)},
+            {"tests": ["h1", "h2"], "spec": spec(
+                f"Who else uses {inc['primary']['action'].lower()} on {(inc['systems'] or ['this system'])[0]}?",
+                "If only this user does, it is not shared work.", "who_else",
+                [("system", "in", inc["systems"] or [inc["primary"]["entity"]]),
+                 ("action", "eq", [inc["primary"]["action"]])], -24 * 21, 24, "count", ["user"], limit=10)},
         ]
     elif category == "data_source":
         hyps = [{"id": "h1", "statement": "A collection or forwarding problem on the feed", "kind": "data_quality",

@@ -4,9 +4,11 @@ import { useEffect, useState } from 'react';
 import { api } from './api';
 import type { PivotSpec, SessionView, StepEntry } from './types';
 
-const sessionKey = (findingId: string) => `statpivot.session.${findingId}`;
+const sessionKey = (id: string) => `statpivot.session.${id}`;
 
-export function useSession(findingId: string) {
+/** Open or resume a session. With an incident id the session is opened through the incident, so the automatic
+ * pivots are already in the trail and no model call blocks it. */
+export function useSession(findingId: string, incidentId?: string) {
   const [view, setView] = useState<SessionView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -15,15 +17,17 @@ export function useSession(findingId: string) {
     let cancelled = false;
     setView(null);
     setError(null);
-    const existing = sessionStorage.getItem(sessionKey(findingId));
-    const load = existing ? api.getSession(existing).catch(() => api.openSession(findingId)) : api.openSession(findingId);
+    const key = sessionKey(incidentId ?? findingId);
+    const open = () => (incidentId ? api.openIncidentSession(incidentId) : api.openSession(findingId));
+    const existing = sessionStorage.getItem(key);
+    const load = existing ? api.getSession(existing).catch(open) : open();
     load.then((v) => {
       if (cancelled) return;
-      sessionStorage.setItem(sessionKey(findingId), v.session_id);
+      sessionStorage.setItem(key, v.session_id);
       setView(v);
     }).catch((e) => !cancelled && setError((e as Error).message));
     return () => { cancelled = true; };
-  }, [findingId]);
+  }, [findingId, incidentId]);
 
   const guard = async <T,>(work: () => Promise<T>): Promise<T | undefined> => {
     setBusy(true);

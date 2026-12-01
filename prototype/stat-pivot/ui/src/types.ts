@@ -149,3 +149,100 @@ export interface Ontology {
   actions: string[];
   stat_entities: string[];
 }
+
+// ---- Incidents (statpivot/incidents.py) ----
+
+export interface Contributor {
+  user: string; department: string | null; events: number; objects: number; share: number; first: string; last: string;
+}
+
+export interface Evidence {
+  shape: 'one_actor' | 'few_actors' | 'broad' | 'minor';
+  distinct_users: number;
+  distinct_objects: number;
+  top_share: number;
+  events_in_window: number;
+  contributors: Contributor[];
+  actor: string | null;
+  off_hours_score?: number;
+  objects_touched?: number;
+  new_objects_for_actor?: number;
+  objects_peers_never_touch?: number;
+  window_hours?: number[];
+}
+
+export interface ChangeRecord { time: string; user: string; system: string; description: string | null; near: boolean }
+
+export interface Incident {
+  incident_id: string;
+  rank: number;
+  category: string;
+  secondary_categories: string[];
+  concern_score: number;
+  concern_level: number;
+  headline: string;
+  facts: string[];
+  shape: Evidence['shape'];
+  actor: string | null;
+  actor_department: string | null;
+  distinct_users: number;
+  top_share: number;
+  systems: string[];
+  start: string;
+  end: string;
+  finding_count: number;
+  finding_ids: string[];
+  primary_finding_id: string;
+  source_degraded: boolean;
+  status: string;
+  change_record: ChangeRecord | null;
+  recent_changes: ChangeRecord[];
+  evidence: Evidence;
+  primary: { kind: string; entity_dim: string; entity: string; action: string; measure: string; bucket: string; grain: string; value: number; expected: number | null; score: number };
+}
+
+export interface AutoPivot {
+  key: string;
+  title: string;
+  spec: PivotSpec;
+  description: string;
+  columns: string[];
+  rows: Row[];
+  overlay: SeriesPoint[] | null;
+  row_count: number;
+  ms: number;
+  takeaway: string;
+  error: string | null;
+  auto: true;
+}
+
+export interface AssessmentStatus {
+  status: 'pending' | 'running' | 'done' | 'error';
+  seconds?: number;
+  assessment?: Assessment | null;
+  error?: string | null;
+  engine?: string;
+}
+
+export interface IncidentView {
+  incident: Incident;
+  series: Series;
+  findings: Finding[];
+  auto_pivots: AutoPivot[];
+  source_health: HealthPeriod[];
+  recorded_knowledge: { rules: Rule[]; annotations: Record<string, unknown>[] };
+  assessment: AssessmentStatus;
+  engine: string;
+}
+
+export interface CategoryCard {
+  category: string;
+  title: string;
+  description: string;
+  open: number;
+  high: number;
+  degraded: number;
+  top: Pick<Incident, 'incident_id' | 'headline' | 'concern_level' | 'concern_score' | 'source_degraded' | 'actor' | 'shape' | 'finding_count'>[];
+}
+
+export interface Overview { categories: CategoryCard[]; source_health: HealthPeriod[] }

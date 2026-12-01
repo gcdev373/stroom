@@ -10,14 +10,22 @@ import { StepView, TrailList } from './Trail';
 import type { Ontology, PivotSpec, StepEntry } from './types';
 import { useSession } from './useSession';
 
-export function Triage({ findingId, step, ontology }: { findingId: string; step: number | null; ontology: Ontology | null }) {
-  const { view, busy, error, runStep, ask } = useSession(findingId);
+export function Triage({ findingId, step, ontology, incidentId, onStep }: {
+  findingId: string; step: number | null; ontology: Ontology | null;
+  /** When triaging from an incident: opens the session through it, and navigates within the incident. */
+  incidentId?: string; onStep?: (index: number | null) => void;
+}) {
+  const { view, busy, error, runStep, ask } = useSession(findingId, incidentId);
   const [notice, setNotice] = useState<string | null>(null);
   const opened = useRef(Date.now());
 
   const steps = useMemo(() => (view?.trail ?? []).filter((e): e is StepEntry => e.type === 'step'), [view]);
   const stepIndex = useMemo(() => Object.fromEntries(steps.map((s, i) => [s.step_id, i])), [steps]);
-  const focus = useCallback((i: number) => go({ name: 'finding', findingId, step: i < 0 ? null : i }), [findingId]);
+  const focus = useCallback((i: number) => {
+    const index = i < 0 ? null : i;
+    if (onStep) onStep(index);
+    else go({ name: 'finding', findingId, step: index });
+  }, [findingId, onStep]);
   const run = async (spec: PivotSpec, proposed: boolean) => {
     const index = await runStep(spec, proposed);
     if (index !== undefined && index >= 0) focus(index);

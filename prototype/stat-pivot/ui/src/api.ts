@@ -1,5 +1,5 @@
 // Thin client for the backend API. The analyst's name is sent with every request (prototype identity).
-import type { Finding, HealthPeriod, Ontology, PivotSpec, Rule, RuleDraft, SessionView, StepEntry } from './types';
+import type { AssessmentStatus, Finding, HealthPeriod, Incident, IncidentView, Ontology, Overview, PivotSpec, Rule, RuleDraft, SessionView, StepEntry } from './types';
 
 const USER_KEY = 'statpivot.user';
 
@@ -38,6 +38,12 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 export const api = {
   health: () => call<{ engine: string; llm: { mode: string; host: string | null; model: string | null }; data: { start: string; end: string } }>('GET', '/api/health'),
   ontology: () => call<Ontology>('GET', '/api/ontology'),
+  overview: () => call<Overview>('GET', '/api/overview'),
+  incidents: (category: string | null) => call<Incident[]>('GET', `/api/incidents${category ? `?category=${encodeURIComponent(category)}` : ''}`),
+  incident: (id: string) => call<IncidentView>('GET', `/api/incidents/${encodeURIComponent(id)}`),
+  startAssessment: (id: string, force = false) => call<AssessmentStatus>('POST', `/api/incidents/${encodeURIComponent(id)}/assessment?force=${force}`),
+  assessmentStatus: (id: string) => call<AssessmentStatus>('GET', `/api/incidents/${encodeURIComponent(id)}/assessment`),
+  openIncidentSession: (id: string) => call<SessionView>('POST', `/api/incidents/${encodeURIComponent(id)}/sessions`),
   findings: (includeSuppressed: boolean) => call<Finding[]>('GET', `/api/findings?include_suppressed=${includeSuppressed}`),
   sourceHealth: () => call<{ periods: HealthPeriod[]; hourly: { feed: string; bucket: string; events: number; expected_events: number | null; delay_s: number | null; status: string }[] }>('GET', '/api/source-health'),
   openSession: (findingId: string) => call<SessionView>('POST', '/api/sessions', { finding_id: findingId }),

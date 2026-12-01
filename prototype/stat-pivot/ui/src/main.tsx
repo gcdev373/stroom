@@ -1,6 +1,8 @@
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, currentUser, signIn } from './api';
+import { IncidentPage } from './IncidentPage';
+import { CategoryList, Overview } from './Overview';
 import { useRoute } from './router';
 import { Triage } from './Triage';
 import type { Ontology } from './types';
@@ -34,7 +36,8 @@ function App() {
   return (
     <>
       <nav className="top">
-        <a href="#/" className={route.name === 'findings' || route.name === 'finding' ? 'active' : ''}>Findings</a>
+        <a href="#/" className={['overview', 'category', 'incident'].includes(route.name) ? 'active' : ''}>Overview</a>
+        <a href="#/findings" className={route.name === 'findings' || route.name === 'finding' ? 'active' : ''}>All findings</a>
         <a href="#/health" className={route.name === 'health' ? 'active' : ''}>Source health</a>
         <a href="#/rules" className={route.name === 'rules' ? 'active' : ''}>Known behaviours</a>
         <span className="spacer" />
@@ -42,6 +45,9 @@ function App() {
         <span className="muted small">signed in as {user}</span>
       </nav>
       <div className="page">
+        {route.name === 'overview' && <Overview />}
+        {route.name === 'category' && <CategoryList category={route.category} />}
+        {route.name === 'incident' && <IncidentPage incidentId={route.incidentId} step={route.step} ontology={ontology} />}
         {route.name === 'findings' && <FindingsList />}
         {route.name === 'finding' && <Triage findingId={route.findingId} step={route.step} ontology={ontology} />}
         {route.name === 'health' && <SourceHealth />}
