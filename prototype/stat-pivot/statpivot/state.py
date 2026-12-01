@@ -1,0 +1,277 @@
+"""Triage state: decisions, known-behaviour rules, baseline exclusions and entity annotations.
+
+This is the only writable store. It is kept apart from the regenerated Parquet files so re-running the pipeline
+never loses what people have recorded. Records are append-only: editing a rule creates a new version, revoking
+one records who and why. Every write names the user.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+DECISIONS = {
+    "benign_expected": "Benign - expected behaviour (add a known-behaviour rule)",
+    "benign_one_off": "Benign - one-off (exclude the window from the baseline)",
+    "benign_new_normal": "Benign - the new normal (reset the baseline from a date)",
+    "data_quality": "Explained by data quality (mark against the source)",
+    "escalate": "Escalate / of interest (watch the entity)",
+    "unsure": "Not sure (keep open)",
+}
+MAX_RULE_DAYS = 365
+DEFAULT_RULE_DAYS = 90
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS decisions (
+  decision_id TEXT PRIMARY KEY, finding_id TEXT NOT NULL, decision TEXT NOT NULL, rationale TEXT,
+  user TEXT NOT NULL, created TEXT NOT NULL, session_id TEXT, evidence TEXT, ai_draft TEXT, artefact_id TEXT);
+CREATE TABLE IF NOT EXISTS rules (
+  rule_id TEXT NOT NULL, version INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL,
+  status TEXT NOT NULL, user TEXT NOT NULL, created TEXT NOT NULL, finding_id TEXT, decision_id TEXT,
+  reason TEXT, PRIMARY KEY (rule_id, version));
+CREATE TABLE IF NOT EXISTS annotations (
+  annotation_id TEXT PRIMARY KEY, entity_dim TEXT NOT NULL, entity TEXT NOT NULL, label TEXT NOT NULL,
+  note TEXT, user TEXT NOT NULL, created TEXT NOT NULL, finding_id TEXT);
+CREATE TABLE IF NOT EXISTS sessions (
+  session_id TEXT PRIMARY KEY, finding_id TEXT NOT NULL, user TEXT NOT NULL, created TEXT NOT NULL,
+  updated TEXT NOT NULL, trail TEXT NOT NULL);
+"""
+
+
+class StateError(ValueError):
+    """Invalid triage input (shown to the analyst)."""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _iso(value: Any, label: str) -> str:
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).replace(tzinfo=None).isoformat()
+    except ValueError as exc:
+        raise StateError(f"{label} must be an ISO date-time") from exc
+
+
+class StateStore:
+    """SQLite-backed triage state. Thread-safe via a single lock (the prototype has few writers)."""
+
+    def __init__(self, path: Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.path = path
+        self._lock = threading.Lock()
+        self._db = sqlite3.connect(str(path), check_same_thread=False)
+        self._db.row_factory = sqlite3.Row
+        with self._lock:
+            self._db.executescript(_SCHEMA)
+            self._db.commit()
+
+    def _rows(self, sql: str, params: tuple = ()) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(row) for row in self._db.execute(sql, params).fetchall()]
+
+    def _write(self, sql: str, params: tuple) -> None:
+        with self._lock:
+            self._db.execute(sql, params)
+            self._db.commit()
+
+    # ------------------------------------------------------------------ rules
+
+    def validate_rule(self, kind: str, body: dict[str, Any], anchor: datetime) -> dict[str, Any]:
+        """Normalise and check a rule body. Every rule is scoped and every rule expires.
+
+        Validity is measured on the *data* timeline (bucket times), anchored at the finding the rule came from,
+        so it behaves the same for replayed or synthetic data as for live data.
+        """
+        if kind not in ("known_behaviour", "baseline_exclusion", "baseline_reset", "watch"):
+            raise StateError(f"Unknown rule kind '{kind}'")
+        for key in ("entity_dim", "entity"):
+            if not str(body.get(key) or "").strip():
+                raise StateError(f"A rule needs a scope: '{key}' is required")
+        clean = {key: body.get(key) for key in ("entity_dim", "entity", "action", "measure", "kind")
+                 if body.get(key) not in (None, "", "*")}
+        if kind == "known_behaviour":
+            if body.get("ceiling") is None:
+                raise StateError("A known-behaviour rule needs a ceiling, so something much bigger still alerts")
+            clean["ceiling"] = float(body["ceiling"])
+            if clean["ceiling"] <= 0:
+                raise StateError("ceiling must be positive")
+            if body.get("weekdays"):
+                days = sorted({int(day) for day in body["weekdays"]})
+                if not all(1 <= day <= 7 for day in days):
+                    raise StateError("weekdays are ISO numbers 1 (Monday) to 7 (Sunday)")
+                clean["weekdays"] = days
+            if body.get("hours"):
+                lo, hi = (int(value) for value in body["hours"])
+                if not 0 <= lo <= hi <= 23:
+                    raise StateError("hours must be [from, to] within 0-23")
+                clean["hours"] = [lo, hi]
+        if kind in ("baseline_exclusion",):
+            clean["start"] = _iso(body.get("start"), "start")
+            clean["end"] = _iso(body.get("end"), "end")
+            if clean["end"] <= clean["start"]:
+                raise StateError("end must be after start")
+        if kind == "baseline_reset":
+            clean["start"] = _iso(body.get("start"), "start")
+        default_from = anchor.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=1)
+        clean["valid_from"] = _iso(body.get("valid_from") or default_from.isoformat(), "valid_from")
+        valid_from = datetime.fromisoformat(clean["valid_from"])
+        clean["expires"] = _iso(body.get("expires") or (valid_from + timedelta(days=DEFAULT_RULE_DAYS)).isoformat(),
+                                "expires")
+        expires = datetime.fromisoformat(clean["expires"])
+        if expires <= valid_from:
+            raise StateError("expires must be after valid_from")
+        if expires - valid_from > timedelta(days=MAX_RULE_DAYS):
+            raise StateError(f"Rules may last at most {MAX_RULE_DAYS} days; they must be reviewed")
+        return clean
+
+    def add_rule(self, kind: str, body: dict[str, Any], user: str, anchor: datetime, finding_id: str | None = None,
+                 decision_id: str | None = None, reason: str | None = None) -> dict[str, Any]:
+        """Create version 1 of a new rule."""
+        clean = self.validate_rule(kind, body, anchor)
+        rule_id = "r-" + uuid.uuid4().hex[:10]
+        self._write("INSERT INTO rules VALUES (?, 1, ?, ?, 'active', ?, ?, ?, ?, ?)",
+                    (rule_id, kind, json.dumps(clean), user, _now(), finding_id, decision_id, reason))
+        return self.get_rule(rule_id)
+
+    def update_rule(self, rule_id: str, body: dict[str, Any], user: str, anchor: datetime,
+                    reason: str) -> dict[str, Any]:
+        """Append a new version of an active rule; history is kept."""
+        current = self.get_rule(rule_id)
+        if not current or current["status"] != "active":
+            raise StateError(f"No active rule {rule_id}")
+        clean = self.validate_rule(current["kind"], {**current["body"], **body}, anchor)
+        self._write("INSERT INTO rules VALUES (?, ?, ?, ?, 'active', ?, ?, ?, ?, ?)",
+                    (rule_id, current["version"] + 1, current["kind"], json.dumps(clean), user, _now(),
+                     current["finding_id"], current["decision_id"], reason))
+        return self.get_rule(rule_id)
+
+    def revoke_rule(self, rule_id: str, user: str, reason: str) -> dict[str, Any]:
+        """Revoke a rule by appending a 'revoked' version. A reason is required."""
+        if not reason or not reason.strip():
+            raise StateError("A reason is required to revoke a rule")
+        current = self.get_rule(rule_id)
+        if not current or current["status"] != "active":
+            raise StateError(f"No active rule {rule_id}")
+        self._write("INSERT INTO rules VALUES (?, ?, ?, ?, 'revoked', ?, ?, ?, ?, ?)",
+                    (rule_id, current["version"] + 1, current["kind"], json.dumps(current["body"]), user, _now(),
+                     current["finding_id"], current["decision_id"], reason))
+        return self.get_rule(rule_id)
+
+    def get_rule(self, rule_id: str) -> dict[str, Any] | None:
+        """Latest version of a rule."""
+        rows = self._rows("SELECT * FROM rules WHERE rule_id = ? ORDER BY version DESC LIMIT 1", (rule_id,))
+        return self._rule(rows[0]) if rows else None
+
+    def rule_history(self, rule_id: str) -> list[dict[str, Any]]:
+        """Every version of a rule, oldest first."""
+        return [self._rule(row) for row in
+                self._rows("SELECT * FROM rules WHERE rule_id = ? ORDER BY version", (rule_id,))]
+
+    def list_rules(self, include_revoked: bool = False) -> list[dict[str, Any]]:
+        """Latest version of every rule."""
+        rows = self._rows("""
+            SELECT r.* FROM rules r JOIN (SELECT rule_id, max(version) AS v FROM rules GROUP BY rule_id) m
+              ON r.rule_id = m.rule_id AND r.version = m.v ORDER BY r.created DESC""")
+        rules = [self._rule(row) for row in rows]
+        return rules if include_revoked else [rule for rule in rules if rule["status"] == "active"]
+
+    @staticmethod
+    def _rule(row: dict[str, Any]) -> dict[str, Any]:
+        return {**row, "body": json.loads(row["body"])}
+
+    def trawl_inputs(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Active rules in the shapes the trawler takes: (known-behaviour rules, baseline exclusions)."""
+        known, exclusions = [], []
+        for rule in self.list_rules():
+            body = rule["body"]
+            if rule["kind"] == "known_behaviour":
+                known.append({"rule_id": rule["rule_id"], **body})
+            elif rule["kind"] == "baseline_exclusion":
+                exclusions.append({"rule_id": rule["rule_id"], **body})
+            elif rule["kind"] == "baseline_reset":
+                # Learn nothing from before the reset point.
+                exclusions.append({"rule_id": rule["rule_id"], **body, "start": "1970-01-01T00:00:00",
+                                   "end": body["start"]})
+        return known, exclusions
+
+    # ------------------------------------------------------------------ decisions and annotations
+
+    def record_decision(self, finding: dict[str, Any], decision: str, rationale: str, user: str,
+                        session_id: str | None, evidence: list[Any], ai_draft: dict[str, Any] | None,
+                        rule: dict[str, Any] | None) -> dict[str, Any]:
+        """Record a triage decision and the artefact it creates (rule, exclusion or annotation)."""
+        if decision not in DECISIONS:
+            raise StateError(f"decision must be one of {sorted(DECISIONS)}")
+        if not rationale or not rationale.strip():
+            raise StateError("A rationale is required")
+        decision_id = "d-" + uuid.uuid4().hex[:10]
+        anchor = datetime.fromisoformat(finding["bucket"])
+        scope = {"entity_dim": finding["entity_dim"], "entity": finding["entity"]}
+        overrides = rule or {}
+        artefact = None
+        if decision == "benign_expected":
+            artefact = self.add_rule("known_behaviour", {**scope, **overrides}, user, anchor,
+                                     finding["finding_id"], decision_id, rationale)
+        elif decision == "benign_one_off":
+            day = anchor.replace(hour=0, minute=0, second=0, microsecond=0)
+            default = {**scope, "start": day.isoformat(), "end": (day + timedelta(days=1)).isoformat()}
+            artefact = self.add_rule("baseline_exclusion", {**default, **overrides}, user, anchor,
+                                     finding["finding_id"], decision_id, rationale)
+        elif decision == "benign_new_normal":
+            artefact = self.add_rule("baseline_reset", {**scope, "start": anchor.isoformat(), **overrides}, user,
+                                     anchor, finding["finding_id"], decision_id, rationale)
+        elif decision == "escalate":
+            artefact = self.annotate(scope["entity_dim"], scope["entity"], "watch", rationale, user,
+                                     finding["finding_id"])
+        elif decision == "data_quality":
+            feed = overrides.get("feed") or (finding["entity"] if finding["entity_dim"] == "feed" else None)
+            if not feed:
+                raise StateError("Say which feed the data-quality problem was on ('feed')")
+            artefact = self.annotate("feed", feed, "source_quality_issue", rationale, user, finding["finding_id"])
+        artefact_id = (artefact or {}).get("rule_id") or (artefact or {}).get("annotation_id")
+        self._write("INSERT INTO decisions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (decision_id, finding["finding_id"], decision, rationale, user, _now(), session_id,
+                     json.dumps(evidence, default=str), json.dumps(ai_draft) if ai_draft else None, artefact_id))
+        return {"decision_id": decision_id, "decision": decision, "artefact": artefact}
+
+    def annotate(self, entity_dim: str, entity: str, label: str, note: str, user: str,
+                 finding_id: str | None = None) -> dict[str, Any]:
+        """Attach a label (e.g. 'watch') to an entity in the world model."""
+        annotation_id = "a-" + uuid.uuid4().hex[:10]
+        self._write("INSERT INTO annotations VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (annotation_id, entity_dim, entity, label, note, user, _now(), finding_id))
+        return {"annotation_id": annotation_id, "entity_dim": entity_dim, "entity": entity, "label": label}
+
+    def decisions_for(self, finding_id: str | None = None) -> list[dict[str, Any]]:
+        """Decisions, optionally for one finding."""
+        if finding_id:
+            return self._rows("SELECT * FROM decisions WHERE finding_id = ? ORDER BY created", (finding_id,))
+        return self._rows("SELECT * FROM decisions ORDER BY created DESC")
+
+    def knowledge_for(self, entity_dim: str, entity: str) -> dict[str, Any]:
+        """Everything recorded about an entity: rules and annotations (given to the AI as context)."""
+        rules = [rule for rule in self.list_rules()
+                 if rule["body"].get("entity_dim") == entity_dim and rule["body"].get("entity") == entity]
+        annotations = self._rows("SELECT * FROM annotations WHERE entity_dim = ? AND entity = ? ORDER BY created",
+                                 (entity_dim, entity))
+        return {"rules": rules, "annotations": annotations}
+
+    # ------------------------------------------------------------------ sessions (the evidence trail)
+
+    def save_session(self, session_id: str, finding_id: str, user: str, trail: list[Any]) -> None:
+        """Insert or update a triage session's trail."""
+        now = _now()
+        self._write("""INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(session_id) DO UPDATE SET updated = excluded.updated, trail = excluded.trail""",
+                    (session_id, finding_id, user, now, now, json.dumps(trail, default=str)))
+
+    def get_session(self, session_id: str) -> dict[str, Any] | None:
+        """One session with its trail."""
+        rows = self._rows("SELECT * FROM sessions WHERE session_id = ?", (session_id,))
+        return {**rows[0], "trail": json.loads(rows[0]["trail"])} if rows else None

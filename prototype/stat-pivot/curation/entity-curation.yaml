@@ -74,6 +74,11 @@ dimensions:
     column: type_id
     paths: [EventDetail.TypeId]
     description: The source system's own event type id.
+  description:
+    kind: attribute
+    column: description
+    paths: [EventDetail.Description]
+    description: Free-text description of the event (e.g. what a configuration change did). Untrusted text.
   outcome_success:
     kind: attribute
     column: outcome_success

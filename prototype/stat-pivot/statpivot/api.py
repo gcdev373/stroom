@@ -1,0 +1,165 @@
+"""HTTP API (FastAPI) for the triage UI.
+
+Run:  python -m statpivot serve
+
+Identity: the prototype takes the analyst's name from the ``X-Statpivot-User`` header (set by the UI's sign-in box
+or by a fronting proxy). Real authentication (OIDC via Stroom's identity provider) is deferred and listed in the
+README. Every write records the user.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from typing import Any
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from statpivot.config import PROTOTYPE_ROOT, AppConfig, load_config
+from statpivot.ontology import EntityMap, load_entity_map
+from statpivot.pivot import PivotError
+from statpivot.service import NotFound, TriageService
+from statpivot.state import StateError
+
+LOG = logging.getLogger("statpivot.api")
+USER_PATTERN = re.compile(r"^[A-Za-z0-9._@-]{1,64}$")
+UI_DIST = PROTOTYPE_ROOT / "ui" / "dist"
+CSP = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'"
+
+
+class OpenSession(BaseModel):
+    finding_id: str = Field(max_length=64)
+
+
+class RunStep(BaseModel):
+    spec: dict[str, Any]
+    proposed: bool = False
+
+
+class Ask(BaseModel):
+    question: str | None = Field(default=None, max_length=1000)
+
+
+class Draft(BaseModel):
+    decision: str | None = None
+
+
+class Decide(BaseModel):
+    decision: str
+    rationale: str = Field(max_length=2000)
+    rule: dict[str, Any] | None = None
+    ai_draft: dict[str, Any] | None = None
+
+
+class Revoke(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
+def current_user(x_statpivot_user: str | None = Header(default=None)) -> str:
+    """The analyst's identity (prototype: a header). Missing or malformed names are rejected."""
+    if not x_statpivot_user or not USER_PATTERN.match(x_statpivot_user):
+        raise HTTPException(401, "Sign in first (X-Statpivot-User header missing or invalid)")
+    return x_statpivot_user
+
+
+def _install_handlers(app: FastAPI) -> None:
+    for error, status in ((NotFound, 404), (PivotError, 422), (StateError, 422)):
+        async def handler(_: Request, exc: Exception, status=status):
+            return JSONResponse({"detail": str(exc)}, status_code=status)
+        app.add_exception_handler(error, handler)
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Content-Security-Policy"] = CSP
+        return response
+
+
+def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = None,
+               service: TriageService | None = None) -> FastAPI:
+    """Build the app. Tests can inject a service with a mock engine and temporary data."""
+    config = config or load_config()
+    if service is None:
+        entity_map = entity_map or load_entity_map(config.schema_dir,
+                                                   PROTOTYPE_ROOT / "curation" / "entity-curation.yaml")
+        service = TriageService(config, entity_map)
+    app = FastAPI(title="stat-pivot prototype", docs_url="/api/docs", openapi_url="/api/openapi.json")
+    app.state.service = service
+    _install_handlers(app)
+    LOG.info("Starting with configuration %s", config.describe())
+
+    @app.get("/api/health")
+    def health() -> dict[str, Any]:
+        return {"status": "ok", "engine": service.engine.name, "llm": config.llm.describe(),
+                "data": service.store.data_bounds()}
+
+    @app.get("/api/ontology")
+    def ontology() -> dict[str, Any]:
+        return service.entity_map.to_dict()
+
+    @app.get("/api/findings")
+    def findings(include_suppressed: bool = False) -> list[dict[str, Any]]:
+        return service.store.list_findings(include_suppressed=include_suppressed, limit=200)
+
+    @app.get("/api/source-health")
+    def source_health() -> dict[str, Any]:
+        return {"periods": service.store.health_summary(), "hourly": service.store.source_health()}
+
+    @app.post("/api/sessions")
+    def open_session(body: OpenSession, user: str = Depends(current_user)) -> dict[str, Any]:
+        return service.open_session(body.finding_id, user)
+
+    @app.get("/api/sessions/{session_id}")
+    def get_session(session_id: str, _: str = Depends(current_user)) -> dict[str, Any]:
+        return service.view(session_id)
+
+    @app.post("/api/sessions/{session_id}/steps")
+    def run_step(session_id: str, body: RunStep, _: str = Depends(current_user)) -> dict[str, Any]:
+        return service.run_step(session_id, body.spec, body.proposed)
+
+    @app.post("/api/sessions/{session_id}/ask")
+    def ask(session_id: str, body: Ask, _: str = Depends(current_user)) -> dict[str, Any]:
+        return service.ask(session_id, body.question)
+
+    @app.post("/api/sessions/{session_id}/draft")
+    def draft(session_id: str, body: Draft, _: str = Depends(current_user)) -> dict[str, Any]:
+        return service.draft_decision(session_id, body.decision)
+
+    @app.post("/api/sessions/{session_id}/decision")
+    def decide(session_id: str, body: Decide, _: str = Depends(current_user)) -> dict[str, Any]:
+        return service.decide(session_id, body.decision, body.rationale, body.rule, body.ai_draft)
+
+    @app.get("/api/rules")
+    def rules(include_revoked: bool = False) -> list[dict[str, Any]]:
+        return service.state.list_rules(include_revoked=include_revoked)
+
+    @app.get("/api/rules/{rule_id}/history")
+    def rule_history(rule_id: str) -> list[dict[str, Any]]:
+        return service.state.rule_history(rule_id)
+
+    @app.post("/api/rules/{rule_id}/revoke")
+    def revoke(rule_id: str, body: Revoke, user: str = Depends(current_user)) -> dict[str, Any]:
+        return service.state.revoke_rule(rule_id, user, body.reason)
+
+    @app.get("/api/decisions")
+    def decisions() -> list[dict[str, Any]]:
+        return service.state.decisions_for()
+
+    @app.post("/api/retrawl")
+    def retrawl(_: str = Depends(current_user)) -> dict[str, Any]:
+        return service.retrawl()
+
+    if (UI_DIST / "index.html").is_file():
+        app.mount("/assets", StaticFiles(directory=UI_DIST / "assets"), name="assets")
+
+        @app.get("/{path:path}", include_in_schema=False)
+        def spa(path: str) -> FileResponse:
+            return FileResponse(UI_DIST / "index.html")
+
+    return app

@@ -24,3 +24,7 @@ audit/
 state/
 *.sqlite
 *.sqlite3
+
+# UI build and dependencies
+ui/node_modules/
+ui/dist/

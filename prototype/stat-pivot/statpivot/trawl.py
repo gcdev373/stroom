@@ -527,6 +527,13 @@ class Trawler:
         }
 
 
+def exclusions_from_rules(rules: list[dict[str, Any]]) -> list[Exclusion]:
+    """Convert baseline-exclusion rule bodies (from the triage state store) into Exclusion objects."""
+    return [Exclusion(entity_dim=rule["entity_dim"], entity=rule["entity"],
+                      start=datetime.fromisoformat(rule["start"]), end=datetime.fromisoformat(rule["end"]),
+                      action=rule.get("action"), measure=rule.get("measure")) for rule in rules]
+
+
 def stable_id(*parts: str) -> str:
     """Deterministic short id for anything derived from finding attributes."""
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:12]

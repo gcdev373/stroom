@@ -101,6 +101,16 @@ def cmd_smoke_llm(config, _args) -> int:
     return 0 if all(result.ok for result in results) else 1
 
 
+def cmd_serve(config, args) -> int:
+    import uvicorn
+
+    from statpivot.api import create_app
+
+    print(json.dumps(config.describe(), indent=2))
+    uvicorn.run(create_app(config), host=args.host, port=args.port, log_level="info")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="statpivot", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -117,6 +127,10 @@ def main(argv: list[str] | None = None) -> int:
     export.add_argument("--out", required=True)
     export.add_argument("--limit", type=int)
     sub.add_parser("smoke-llm")
+    serve = sub.add_parser("serve")
+    # Loopback by default: exposing it needs a deliberate choice (and real authentication in front of it).
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8765)
     args = parser.parse_args(argv)
 
     try:
@@ -126,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     handlers = {
         "config": cmd_config, "entity-map": cmd_entity_map, "generate": cmd_generate, "trawl": cmd_trawl,
-        "build": cmd_build, "export-events": cmd_export_events, "smoke-llm": cmd_smoke_llm,
+        "build": cmd_build, "export-events": cmd_export_events, "smoke-llm": cmd_smoke_llm, "serve": cmd_serve,
     }
     return handlers[args.command](config, args)
 

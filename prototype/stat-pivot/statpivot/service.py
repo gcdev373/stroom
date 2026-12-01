@@ -1,0 +1,239 @@
+"""Triage service: the application layer between the HTTP API and the store, state and AI engine.
+
+A *session* is one analyst triaging one finding. Its trail (assessments, steps run, questions, decision) is the
+evidence record, persisted in the state store so it survives restarts and can be replayed.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Any
+
+from statpivot.config import AppConfig
+from statpivot.mock_engine import MockEngine
+from statpivot.ontology import EntityMap
+from statpivot.pivot import PivotError
+from statpivot.state import DECISIONS, StateError, StateStore
+from statpivot.store import Store
+from statpivot.triage import LlmEngine, Tools, summarise_rows
+
+TRAIL_ROWS_KEPT = 200  # per step, in the persisted trail
+
+
+class NotFound(LookupError):
+    """Unknown finding, session or rule."""
+
+
+@dataclass
+class Session:
+    session_id: str
+    finding: dict[str, Any]
+    user: str
+    tools: Tools
+    trail: list[dict[str, Any]] = field(default_factory=list)
+    prefetched: dict[str, Any] = field(default_factory=dict)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+
+class TriageService:
+    """Holds the open sessions and coordinates the engine, the store and the state store."""
+
+    def __init__(self, config: AppConfig, entity_map: EntityMap, store: Store | None = None,
+                 state: StateStore | None = None, engine=None):
+        self.config = config
+        self.entity_map = entity_map
+        self.store = store or Store(config.data_dir, entity_map)
+        self.state = state or StateStore(config.state_db)
+        if engine is not None:
+            self.engine = engine
+        elif config.llm.enabled:
+            self.engine = LlmEngine(config.llm, config.audit_dir)
+        else:
+            self.engine = MockEngine()
+        self.sessions: dict[str, Session] = {}
+        self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="prefetch")
+
+    # ------------------------------------------------------------------ context
+
+    def finding_or_404(self, finding_id: str) -> dict[str, Any]:
+        finding = self.store.get_finding(finding_id)
+        if not finding:
+            raise NotFound(f"No finding {finding_id}")
+        return finding
+
+    def context_for(self, finding: dict[str, Any]) -> dict[str, Any]:
+        """The facts given to the engine up front: the finding, its series, feed health, recorded knowledge."""
+        moment = datetime.fromisoformat(finding["bucket"])
+        span = timedelta(days=1) if finding["grain"] == "day" or finding["kind"] == "drift" else timedelta(hours=2)
+        health = [row for row in self.store.health_summary()
+                  if datetime.fromisoformat(row["end"]) > moment - timedelta(hours=1)
+                  and datetime.fromisoformat(row["start"]) < moment + span]
+        series = self.store.series_for_finding(finding, days_before=14, days_after=2)
+        return {
+            "finding": finding,
+            "series": {**series, "points": series["points"][-40:]},
+            "source_health": health,
+            "entity_profile": self.store.entity_profile(finding["entity_dim"], finding["entity"]),
+            "recorded_knowledge": self.state.knowledge_for(finding["entity_dim"], finding["entity"]),
+            "related_findings": [
+                {key: other[key] for key in ("finding_id", "rank", "kind", "entity_dim", "entity", "measure", "bucket")}
+                for other in self.store.list_findings(limit=60)
+                if other["finding_id"] != finding["finding_id"]
+                and abs(datetime.fromisoformat(other["bucket"]) - moment) <= timedelta(hours=36)][:10],
+        }
+
+    # ------------------------------------------------------------------ sessions
+
+    def open_session(self, finding_id: str, user: str) -> dict[str, Any]:
+        """Start triage: build context, get the engine's first assessment, prefetch its proposed steps."""
+        finding = self.finding_or_404(finding_id)
+        session = Session("t-" + uuid.uuid4().hex[:10], finding, user, Tools(self.store, self.state, finding))
+        self.sessions[session.session_id] = session
+        context = self.context_for(finding)
+        assessment = self._safe_engine(lambda: self.engine.assess(context, session.tools))
+        self._append(session, {"type": "assessment", "assessment": assessment, "engine": self.engine.name})
+        self._prefetch(session, assessment)
+        return self.view(session.session_id)
+
+    def session_or_404(self, session_id: str) -> Session:
+        session = self.sessions.get(session_id)
+        if not session:
+            raise NotFound(f"No open session {session_id}")
+        return session
+
+    def view(self, session_id: str) -> dict[str, Any]:
+        """What the UI shows: the finding, its chart series, feed health, the trail and the latest assessment."""
+        session = self.session_or_404(session_id)
+        assessments = [entry for entry in session.trail if entry["type"] == "assessment"]
+        context = self.context_for(session.finding)
+        return {
+            "session_id": session.session_id,
+            "finding": session.finding,
+            "series": self.store.series_for_finding(session.finding),
+            "context": {key: context[key] for key in ("source_health", "recorded_knowledge", "entity_profile",
+                                                      "related_findings")},
+            "engine": self.engine.name,
+            "assessment": assessments[-1]["assessment"] if assessments else None,
+            "trail": session.trail,
+            "decision_options": DECISIONS,
+        }
+
+    def run_step(self, session_id: str, spec: dict[str, Any], proposed: bool) -> dict[str, Any]:
+        """Run a step (a proposed card or the analyst's own spec), using the prefetched result when there is one."""
+        session = self.session_or_404(session_id)
+        future = session.prefetched.pop(_spec_key(spec), None)
+        result = None
+        if future is not None:
+            try:
+                result = future.result(timeout=30)
+            except Exception:  # noqa: BLE001 - fall back to running it now
+                result = None
+        if result is None:
+            result = session.tools.run_step(spec)
+        entry = {"type": "step", "proposed_by": "ai" if proposed else "analyst", "step_id": result["step_id"],
+                 "spec": result["spec"], "description": result["description"], "window": result["window"],
+                 "columns": result["columns"], "rows": result["rows"][:TRAIL_ROWS_KEPT],
+                 "overlay": result["overlay"], "row_count": result["row_count"], "ms": result["ms"],
+                 "prefetched": future is not None and result is not None}
+        self._append(session, entry)
+        return entry
+
+    def ask(self, session_id: str, question: str | None) -> dict[str, Any]:
+        """Ask the engine to update its assessment from the trail, with an optional question from the analyst."""
+        session = self.session_or_404(session_id)
+        if question:
+            self._append(session, {"type": "question", "text": question[:1000], "user": session.user})
+        context = self.context_for(session.finding)
+        trail = [_compact(entry) for entry in session.trail]
+        assessment = self._safe_engine(lambda: self.engine.update(context, trail, question, session.tools))
+        self._append(session, {"type": "assessment", "assessment": assessment, "engine": self.engine.name})
+        self._prefetch(session, assessment)
+        return self.view(session_id)
+
+    def draft_decision(self, session_id: str, decision: str | None) -> dict[str, Any]:
+        """An AI-drafted decision and rule for the analyst to edit. Nothing is saved here."""
+        session = self.session_or_404(session_id)
+        trail = [_compact(entry) for entry in session.trail]
+        context = self.context_for(session.finding)
+        draft = self._safe_engine(lambda: self.engine.draft_rule(context, trail, decision))
+        return {"draft": draft, "engine": self.engine.name}
+
+    def decide(self, session_id: str, decision: str, rationale: str, rule: dict[str, Any] | None,
+               ai_draft: dict[str, Any] | None) -> dict[str, Any]:
+        """Record the analyst's decision and the artefact it creates (rule, exclusion or annotation)."""
+        session = self.session_or_404(session_id)
+        rule = dict(rule or {})
+        expires_days = rule.pop("expires_days", None)
+        if expires_days:
+            start = datetime.fromisoformat(session.finding["bucket"]).replace(hour=0, minute=0) - timedelta(days=1)
+            rule.setdefault("valid_from", start.isoformat())
+            rule["expires"] = (datetime.fromisoformat(rule["valid_from"])
+                               + timedelta(days=int(expires_days))).isoformat()
+        rule = {key: value for key, value in rule.items() if value not in (None, "", [])}
+        evidence = [entry.get("step_id") for entry in session.trail if entry["type"] == "step"]
+        outcome = self.state.record_decision(session.finding, decision, rationale, session.user,
+                                             session.session_id, evidence, ai_draft, rule)
+        self._append(session, {"type": "decision", **outcome, "rationale": rationale, "user": session.user})
+        return outcome
+
+    def retrawl(self) -> dict[str, Any]:
+        """Re-run the trawler with the current rules and exclusions, then reload the store."""
+        from statpivot.trawl import Trawler, exclusions_from_rules
+
+        known, exclusions = self.state.trawl_inputs()
+        result = Trawler(self.entity_map, exclusions=exclusions_from_rules(exclusions)).run(
+            self.config.data_dir / "events.parquet", self.config.data_dir, rules=known)
+        self.store.reload()
+        return result.report
+
+    # ------------------------------------------------------------------ internals
+
+    def _safe_engine(self, call) -> dict[str, Any]:
+        try:
+            return call()
+        except Exception as exc:  # noqa: BLE001 - the UI must keep working if the model is unavailable
+            from statpivot.llm import redact
+
+            return {"headline": "The AI assistant is unavailable",
+                    "what_happened": redact(f"{type(exc).__name__}: {exc}", self.config.llm),
+                    "significance": "low", "hypotheses": [], "steps": [], "error": True,
+                    "caveats": ["You can still run your own steps and record a decision."]}
+
+    def _prefetch(self, session: Session, assessment: dict[str, Any]) -> None:
+        """Run proposed steps in the background so that clicking a card is instant."""
+        for step in assessment.get("steps") or []:
+            key = _spec_key(step["spec"])
+            if key not in session.prefetched:
+                session.prefetched[key] = self._pool.submit(_try_step, session.tools, step["spec"])
+
+    def _append(self, session: Session, entry: dict[str, Any]) -> None:
+        with session.lock:
+            session.trail.append({"at": datetime.now().isoformat(timespec="seconds"), **entry})
+            self.state.save_session(session.session_id, session.finding["finding_id"], session.user, session.trail)
+
+
+def _try_step(tools: Tools, spec: dict[str, Any]) -> dict[str, Any] | None:
+    try:
+        return tools.run_step(spec)
+    except PivotError:
+        return None
+
+
+def _spec_key(spec: dict[str, Any]) -> str:
+    keep = {key: value for key, value in spec.items() if key not in ("title", "rationale")}
+    return json.dumps(keep, sort_keys=True, default=str)
+
+
+def _compact(entry: dict[str, Any]) -> dict[str, Any]:
+    """A trail entry trimmed for the model: summaries rather than every row."""
+    if entry["type"] != "step":
+        return entry
+    return {"type": "step", "step_id": entry["step_id"], "spec": entry["spec"], "description": entry["description"],
+            "summary": summarise_rows(entry["rows"], limit=15), "rows": entry["rows"][:15],
+            "overlay": [{"bucket": p["bucket"], "value": p["value"], "expected": p["expected"], "upper": p["upper"]}
+                        for p in (entry.get("overlay") or [])]}

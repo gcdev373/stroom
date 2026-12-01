@@ -1,0 +1,54 @@
+import { StrictMode, useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { api, currentUser, signIn } from './api';
+import { useRoute } from './router';
+import { Triage } from './Triage';
+import type { Ontology } from './types';
+import { FindingsList, Rules, SourceHealth } from './Views';
+import './styles.css';
+
+function SignIn({ onDone }: { onDone: () => void }) {
+  const [name, setName] = useState('');
+  return (
+    <form className="panel sign-in" onSubmit={(e) => { e.preventDefault(); if (/^[A-Za-z0-9._@-]{1,64}$/.test(name)) { signIn(name); onDone(); } }}>
+      <h1>Stat-pivot prototype</h1>
+      <p className="muted">Prototype identity only: your name is recorded against decisions and rules.
+        Real sign-in will come from Stroom's identity provider.</p>
+      <label>Your name<input autoFocus value={name} onChange={(e) => setName(e.target.value)} pattern="[A-Za-z0-9._@\-]{1,64}" /></label>
+      <button type="submit" disabled={!name}>Continue</button>
+    </form>
+  );
+}
+
+function App() {
+  const route = useRoute();
+  const [user, setUser] = useState(currentUser());
+  const [ontology, setOntology] = useState<Ontology | null>(null);
+  const [engine, setEngine] = useState<string>('');
+  useEffect(() => {
+    api.ontology().then(setOntology).catch(() => undefined);
+    api.health().then((h) => setEngine(h.llm.mode === 'live' ? `AI: ${h.llm.model ?? 'model'}` : 'AI: mock (no LLM configured)'))
+      .catch(() => setEngine('backend unavailable'));
+  }, []);
+  if (!user) return <SignIn onDone={() => setUser(currentUser())} />;
+  return (
+    <>
+      <nav className="top">
+        <a href="#/" className={route.name === 'findings' || route.name === 'finding' ? 'active' : ''}>Findings</a>
+        <a href="#/health" className={route.name === 'health' ? 'active' : ''}>Source health</a>
+        <a href="#/rules" className={route.name === 'rules' ? 'active' : ''}>Known behaviours</a>
+        <span className="spacer" />
+        <span className="muted small">{engine}</span>
+        <span className="muted small">signed in as {user}</span>
+      </nav>
+      <div className="page">
+        {route.name === 'findings' && <FindingsList />}
+        {route.name === 'finding' && <Triage findingId={route.findingId} step={route.step} ontology={ontology} />}
+        {route.name === 'health' && <SourceHealth />}
+        {route.name === 'rules' && <Rules />}
+      </div>
+    </>
+  );
+}
+
+createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);

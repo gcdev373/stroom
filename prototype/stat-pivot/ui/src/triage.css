@@ -1,0 +1,47 @@
+/* Triage screen: trail, charts, assessment, step cards, own step and decision panel. */
+.triage-grid { display: grid; grid-template-columns: 260px 1fr; gap: 1rem; }
+.finding-head { margin-bottom: 0.6rem; }
+.trail ol { padding-left: 1.1rem; margin: 0; }
+.trail li { margin: 0.25rem 0; }
+.trail li.active > a { font-weight: 700; }
+.chart { width: 100%; min-height: 60px; }
+.legend { display: flex; gap: 1rem; font-size: 0.8rem; color: var(--muted); flex-wrap: wrap; }
+.swatch { display: inline-block; width: 14px; height: 8px; margin-right: 4px; vertical-align: middle; }
+.swatch.actual { background: var(--actual); }
+.swatch.band { background: var(--band); }
+.swatch.expected { border-top: 2px dashed var(--expected); height: 0; }
+.swatch.peer { border-top: 2px dotted var(--peer); height: 0; }
+.swatch.alert { background: var(--alert); border-radius: 50%; width: 8px; }
+.description { font-style: italic; }
+.table-wrap { max-height: 360px; overflow: auto; margin-top: 0.6rem; }
+
+.assessment.error { border-color: var(--alert); }
+.engine { font-size: 0.75rem; padding: 0.05rem 0.5rem; border-radius: 10px; background: #e8eef8; color: var(--accent); }
+.engine.mock { background: #fff3e0; color: var(--warn); }
+.significance { font-size: 0.8rem; font-weight: 600; }
+.significance.high { color: var(--alert); }
+.significance.medium { color: var(--warn); }
+.significance.low { color: var(--ok); }
+.headline { font-weight: 600; font-size: 1.02rem; }
+.caveats { list-style: none; padding: 0.4rem 0.6rem; background: #fff8e6; border-radius: 4px; }
+.hypotheses { list-style: none; padding: 0; }
+.hyp { display: flex; gap: 0.5rem; align-items: baseline; padding: 0.25rem 0; flex-wrap: wrap; }
+.hyp-status { font-size: 0.75rem; font-weight: 700; text-transform: uppercase; width: 6.5rem; }
+.hyp.supported .hyp-status { color: var(--ok); }
+.hyp.ruled_out .hyp-status { color: var(--muted); }
+.hyp.open .hyp-status { color: var(--warn); }
+.hyp-kind { font-size: 0.75rem; color: var(--muted); width: 6rem; }
+.evidence { font-size: 0.75rem; padding: 0 0.4rem; background: #e8eef8; color: var(--accent); border: none; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0.6rem; }
+.card { display: flex; flex-direction: column; gap: 0.3rem; text-align: left; background: #f4f7fb; color: var(--text);
+  border: 1px solid var(--line); padding: 0.6rem; }
+.card:hover:not(:disabled) { border-color: var(--accent); background: #eaf1fb; }
+.card .rationale { font-size: 0.85rem; color: var(--muted); }
+.card .tests { font-size: 0.75rem; color: var(--accent); }
+
+.form-row { display: flex; gap: 0.8rem; align-items: center; flex-wrap: wrap; margin: 0.4rem 0; }
+.form-row input[type='number'] { width: 5rem; }
+.ask input { flex: 1; min-width: 20rem; }
+.rule { border: 1px solid var(--line); border-radius: 4px; margin: 0.5rem 0; }
+.weekdays label { margin-left: 0.4rem; }
+label.block { display: block; margin-top: 0.5rem; }
