@@ -70,7 +70,7 @@ def test_tool_loop_then_structured_answer(data_dir, entity_map, tmp_path):
     assert any("Sales KPI" in m["content"] for m in tool_messages)
     # An invalid pivot comes back as an error the model can repair, not an exception.
     assert any("Unknown group_by dimension" in m["content"] for m in tool_messages)
-    assert "<<DATA finding_context" in final_request["messages"][1]["content"]
+    assert "<<DATA incident_context" in final_request["messages"][1]["content"]
 
     audit = "".join(path.read_text() for path in (tmp_path / "audit").glob("llm-*.jsonl"))
     assert '"kind": "assessment"' in audit
@@ -87,3 +87,31 @@ def test_rule_draft_uses_strict_schema_and_low_effort(tmp_path):
     assert engine.draft_rule({"finding": {}}, [], "benign_expected") == draft
     assert fake.requests[0]["response_format"]["json_schema"]["name"] == "rule_draft"
     assert fake.requests[0]["reasoning_effort"] == "low"
+
+
+@pytest.mark.slow
+def test_an_incident_with_evidence_is_assessed_in_one_call_with_no_tool_rounds(data_dir, entity_map, tmp_path):
+    from statpivot.incident_service import IncidentService
+
+    config = load_config({"STATPIVOT_DATA_DIR": str(data_dir), "STATPIVOT_STATE_DB": str(tmp_path / "s.sqlite"),
+                          "STATPIVOT_AUDIT_DIR": str(tmp_path / "audit"), **LIVE})
+    fake = FakeClient([message(content=json.dumps(FINAL))])
+    triage = TriageService(config, entity_map, engine=LlmEngine(config.llm, config.audit_dir, client=fake))
+    incidents = IncidentService(triage)
+    incident = next(i for i in triage.store.list_incidents() if i.get("actor") == "u0117")
+    incidents.start_assessment(incident["incident_id"], "analyst1")
+    for _ in range(100):
+        status = incidents.assessment_status(incident["incident_id"])
+        if status["status"] != "running":
+            break
+        import time
+        time.sleep(0.05)
+    assert status["status"] == "done"
+    assert len(fake.requests) == 1                              # one model call, not a tool loop plus an answer
+    request = fake.requests[0]
+    assert "tools" not in request and request["response_format"]["json_schema"]["strict"] is True
+    prompt = request["messages"][1]["content"]
+    assert "<<DATA incident_context" in prompt
+    # The statistics and the automatic pivots are already in the message, with their takeaways.
+    assert "u0117" in prompt and "automatic_pivots" in prompt and "nobody else in the top ten" in prompt
+    assert "off_hours_score" in prompt

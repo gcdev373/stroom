@@ -125,12 +125,77 @@ def _plan(f: dict[str, Any], has_health_issue: bool) -> tuple[str, list[dict[str
             f"expected ({ratio})"), hyps, steps
 
 
+def _from_incident(context: dict[str, Any]) -> dict[str, Any]:
+    """An assessment written from an incident and its automatic pivots, as the model would do with that evidence.
+
+    The pivots have already been run, so hypotheses are judged from their takeaways now, and the suggested steps go
+    deeper than the obvious ones.
+    """
+    inc, pivots = context["incident"], {p["id"]: p for p in context["automatic_pivots"]}
+    cited = lambda *ids: [i for i in ids if i in pivots]  # noqa: E731
+    hyps: list[dict[str, Any]] = []
+    steps: list[dict[str, Any]] = []
+    caveats = [f"Feed {h['feed']} was {h['status']} between {h['start']} and {h['end']}: absence of data here may "
+               "mean 'we cannot see' rather than 'nothing happened'." for h in context.get("source_health", [])[:2]]
+    ev, category = inc["evidence"], inc["category"]
+    no_precedent = "no precedent" in (pivots.get("precedents") or pivots.get("history") or {}).get("takeaway", "")
+    if category == "security" and inc.get("actor"):
+        actor = inc["actor"]
+        hyps = [
+            {"id": "h1", "statement": f"{actor} is doing planned bulk work (a migration, audit or hand-over)",
+             "kind": "routine", "status": "open", "evidence": cited("same_time")},
+            {"id": "h2", "statement": f"{actor}'s account is being misused, or data is being taken",
+             "kind": "concerning", "status": "supported" if ev.get("off_hours_score", 0) >= 0.6 else "open",
+             "evidence": cited("precedents", "peers", "what_touched")},
+        ]
+        steps = [
+            {"tests": ["h2"], "spec": spec("Which sessions and devices were used?", "Is it the usual device and "
+                                           "location for this user?", "same_time", [("user", "eq", [actor])],
+                                           -4, 24, "count", ["device", "client_ip"], limit=10)},
+            {"tests": ["h1", "h2"], "spec": spec("Did anyone else touch these objects?", "If only this user does, "
+                                                 "it is not shared work.", "who_else", [], -24 * 21, 24, "count",
+                                                 ["user"], limit=10)},
+        ]
+    elif category == "data_source":
+        hyps = [{"id": "h1", "statement": "A collection or forwarding problem on the feed", "kind": "data_quality",
+                 "status": "open", "evidence": cited("feed_systems")},
+                {"id": "h2", "statement": "A real change in activity on the systems behind it", "kind": "routine",
+                 "status": "open", "evidence": cited("other_feeds")}]
+    elif ev.get("shape") == "broad":
+        change = inc.get("change_record") or {}
+        hyps = [
+            {"id": "h1", "statement": "A planned rollout or change made it visible to everyone (routine)", "kind": "routine",
+             "status": "supported" if change else "open", "evidence": cited("what_changed", "departments")},
+            {"id": "h2", "statement": "A link or client misconfiguration sending traffic (routine)", "kind": "routine",
+             "status": "open", "evidence": []},
+            {"id": "h3", "statement": "Credential sharing or scraping", "kind": "concerning",
+             "status": "ruled_out" if ev.get("top_share", 1) < 0.02 else "open", "evidence": cited("departments")},
+        ]
+    else:
+        hyps = [{"id": "h1", "statement": "A release or configuration change introduced this (routine)",
+                 "kind": "routine", "status": "open", "evidence": cited("what_changed", "who")},
+                {"id": "h2", "statement": "Unexpected use of the system", "kind": "concerning", "status": "open",
+                 "evidence": cited("who", "history")}]
+    if inc.get("source_degraded"):
+        caveats.append("Some of this incident depends on a degraded feed; counts may be low.")
+    significance = "high" if inc["concern_level"] >= 4 else "medium" if inc["concern_level"] >= 3 else "low"
+    what = inc["headline"] + " " + " ".join(inc.get("facts", [])[:3])
+    if no_precedent:
+        what += " There is no precedent in the previous three weeks."
+    return {"headline": inc["headline"], "what_happened": what, "significance": significance, "hypotheses": hyps,
+            "caveats": caveats, "steps": steps}
+
+
 class MockEngine:
     """Rule-based engine with the same interface as LlmEngine."""
 
     name = "mock"
 
     def assess(self, context: dict[str, Any], tools) -> dict[str, Any]:
+        if context.get("incident") is not None and context.get("automatic_pivots") is not None:
+            result = _from_incident(context)
+            result["steps"] = [step for step in result["steps"] if self._valid(step["spec"], tools)]
+            return result
         f = context["finding"]
         health = context.get("source_health") or []
         headline, hyps, steps = _plan(f, bool(health) and f["entity_dim"] != "feed")

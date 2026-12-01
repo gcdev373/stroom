@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from statpivot.config import PROTOTYPE_ROOT, AppConfig, load_config
 from statpivot.ontology import EntityMap, load_entity_map
 from statpivot.pivot import PivotError
+from statpivot.incident_service import IncidentService
 from statpivot.service import NotFound, TriageService
 from statpivot.state import StateError
 
@@ -91,6 +92,8 @@ def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = N
         service = TriageService(config, entity_map)
     app = FastAPI(title="stat-pivot prototype", docs_url="/api/docs", openapi_url="/api/openapi.json")
     app.state.service = service
+    incidents = IncidentService(service)
+    app.state.incidents = incidents
     _install_handlers(app)
     LOG.info("Starting with configuration %s", config.describe())
 
@@ -106,6 +109,33 @@ def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = N
     @app.get("/api/findings")
     def findings(include_suppressed: bool = False) -> list[dict[str, Any]]:
         return service.store.list_findings(include_suppressed=include_suppressed, limit=200)
+
+    @app.get("/api/overview")
+    def overview() -> dict[str, Any]:
+        return service.store.overview()
+
+    @app.get("/api/incidents")
+    def list_incidents(category: str | None = None, include_suppressed: bool = False) -> list[dict[str, Any]]:
+        if category and category not in service.entity_map.categories:
+            raise HTTPException(422, f"Unknown category '{category}'")
+        return service.store.list_incidents(category=category, include_suppressed=include_suppressed)
+
+    @app.get("/api/incidents/{incident_id}")
+    def get_incident(incident_id: str) -> dict[str, Any]:
+        return incidents.view(incident_id)
+
+    @app.post("/api/incidents/{incident_id}/assessment")
+    def start_assessment(incident_id: str, force: bool = False, user: str = Depends(current_user)) -> dict[str, Any]:
+        return incidents.start_assessment(incident_id, user, force=force)
+
+    @app.get("/api/incidents/{incident_id}/assessment")
+    def assessment_status(incident_id: str) -> dict[str, Any]:
+        incidents.incident_or_404(incident_id)
+        return incidents.assessment_status(incident_id)
+
+    @app.post("/api/incidents/{incident_id}/sessions")
+    def open_incident_session(incident_id: str, user: str = Depends(current_user)) -> dict[str, Any]:
+        return incidents.open_session(incident_id, user)
 
     @app.get("/api/source-health")
     def source_health() -> dict[str, Any]:

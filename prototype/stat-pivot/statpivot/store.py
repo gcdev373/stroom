@@ -6,6 +6,7 @@ DuckDB runs in-process over Parquet; each request uses its own cursor so concurr
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from datetime import date, datetime, timedelta
@@ -17,7 +18,8 @@ import duckdb
 from statpivot.ontology import EntityMap
 from statpivot.pivot import CompiledPivot, PivotSpec, compile_pivot
 
-TABLES = ["events", "stats", "findings", "source_health", "peer_groups", "new_values"]
+TABLES = ["events", "stats", "findings", "source_health", "peer_groups", "new_values", "incidents",
+          "finding_incident"]
 MAX_ROWS = 4000
 
 
@@ -56,6 +58,9 @@ class Store:
             con.execute(f"CREATE TABLE {name} AS SELECT * FROM read_parquet('{path}')")
         # Everything needed is now in memory: refuse any further file or network access from SQL.
         con.execute("SET enable_external_access = false")
+        # A version that changes whenever the trawl output does, so caches keyed on it go stale after a re-trawl.
+        marker = self.data_dir / "incidents.parquet"
+        self.version = str(marker.stat().st_mtime_ns)
         with self._lock:
             old, self._con = self._con, con
         if old is not None:
@@ -80,6 +85,46 @@ class Store:
         """Ranked findings; suppressed ones only on request."""
         where = "" if include_suppressed else "WHERE status <> 'suppressed'"
         return self.query(f"SELECT * FROM findings {where} ORDER BY rank LIMIT ?", [limit])
+
+    # ------------------------------------------------------------------ incidents
+
+    @staticmethod
+    def _incident(row: dict[str, Any]) -> dict[str, Any]:
+        doc = json.loads(row["doc"])
+        return {**doc, "status": row["status"], "rank": row["rank"]}
+
+    def list_incidents(self, category: str | None = None, include_suppressed: bool = False,
+                       limit: int = 200) -> list[dict[str, Any]]:
+        """Incidents ordered by concern (highest first), optionally for one category."""
+        clauses, params = [], []
+        if category:
+            clauses.append("category = ?")
+            params.append(category)
+        if not include_suppressed:
+            clauses.append("status <> 'suppressed'")
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self.query(f"SELECT * FROM incidents {where} ORDER BY concern_score DESC, incident_id LIMIT ?",
+                          params + [limit])
+        return [self._incident(row) for row in rows]
+
+    def get_incident(self, incident_id: str) -> dict[str, Any] | None:
+        """One incident by id."""
+        rows = self.query("SELECT * FROM incidents WHERE incident_id = ?", [incident_id])
+        return self._incident(rows[0]) if rows else None
+
+    def overview(self) -> dict[str, Any]:
+        """Per-category summary for the landing page, plus the feeds that are currently unhealthy."""
+        cards = []
+        for key, meta in self.entity_map.categories.items():
+            items = self.list_incidents(category=key, limit=500)
+            cards.append({"category": key, "title": meta.get("title", key), "description": meta.get("description", ""),
+                          "open": len(items), "high": sum(1 for i in items if i["concern_level"] >= 4),
+                          "degraded": sum(1 for i in items if i["source_degraded"]),
+                          "top": [{k: i[k] for k in ("incident_id", "headline", "concern_level", "concern_score",
+                                                      "source_degraded", "actor", "shape", "finding_count")}
+                                  for i in items[:3]]})
+        cards.sort(key=lambda c: (-c["high"], -c["open"], c["category"]))
+        return {"categories": cards, "source_health": self.health_summary()}
 
     def get_finding(self, finding_id: str) -> dict[str, Any] | None:
         """One finding by id."""

@@ -89,15 +89,20 @@ class TriageService:
 
     # ------------------------------------------------------------------ sessions
 
-    def open_session(self, finding_id: str, user: str) -> dict[str, Any]:
-        """Start triage: build context, get the engine's first assessment, prefetch its proposed steps."""
+    def open_session(self, finding_id: str, user: str, assess: bool = True) -> dict[str, Any]:
+        """Start triage: build context and (unless ``assess`` is false) get the engine's first assessment.
+
+        With ``assess=False`` the session opens immediately with no model call. The incident page uses this: it shows
+        the statistics and automatic pivots at once and asks for the assessment separately.
+        """
         finding = self.finding_or_404(finding_id)
         session = Session("t-" + uuid.uuid4().hex[:10], finding, user, Tools(self.store, self.state, finding))
         self.sessions[session.session_id] = session
-        context = self.context_for(finding)
-        assessment = self._safe_engine(lambda: self.engine.assess(context, session.tools))
-        self._append(session, {"type": "assessment", "assessment": assessment, "engine": self.engine.name})
-        self._prefetch(session, assessment)
+        if assess:
+            context = self.context_for(finding)
+            assessment = self._safe_engine(lambda: self.engine.assess(context, session.tools))
+            self._append(session, {"type": "assessment", "assessment": assessment, "engine": self.engine.name})
+            self._prefetch(session, assessment)
         return self.view(session.session_id)
 
     def session_or_404(self, session_id: str) -> Session:
