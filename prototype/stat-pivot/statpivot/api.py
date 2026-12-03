@@ -55,6 +55,12 @@ class Decide(BaseModel):
     ai_draft: dict[str, Any] | None = None
 
 
+class MarkLive(BaseModel):
+    rationale: str = Field(min_length=3, max_length=2000)
+    start: str | None = None
+    expected_actions: list[str] | None = None
+
+
 class Revoke(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
@@ -169,6 +175,14 @@ def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = N
     @app.post("/api/sessions/{session_id}/decision")
     def decide(session_id: str, body: Decide, _: str = Depends(current_user)) -> dict[str, Any]:
         return service.decide(session_id, body.decision, body.rationale, body.rule, body.ai_draft)
+
+    @app.get("/api/new-systems")
+    def new_systems() -> list[dict[str, Any]]:
+        return service.store.new_systems()
+
+    @app.post("/api/new-systems/{system}/live")
+    def mark_live(system: str, body: MarkLive, user: str = Depends(current_user)) -> dict[str, Any]:
+        return service.mark_live(system, user, body.rationale, body.start, body.expected_actions)
 
     @app.get("/api/rules")
     def rules(include_revoked: bool = False) -> list[dict[str, Any]]:

@@ -212,6 +212,7 @@ export interface Incident {
   recent_changes: ChangeRecord[];
   evidence: Evidence;
   chain: AttackChain | null;
+  event_health: EventHealth | null;
   primary: { kind: string; entity_dim: string; entity: string; action: string; measure: string; bucket: string; grain: string; value: number; expected: number | null; score: number };
 }
 
@@ -261,4 +262,49 @@ export interface CategoryCard {
   top: Pick<Incident, 'incident_id' | 'headline' | 'concern_level' | 'concern_score' | 'source_degraded' | 'actor' | 'shape' | 'finding_count'>[];
 }
 
-export interface Overview { categories: CategoryCard[]; source_health: HealthPeriod[] }
+export interface EventHealthItem {
+  kind: 'event_quiet' | 'event_drop';
+  action: string;
+  start: string;
+  end: string;
+  hours: number;
+  actual_events: number;
+  expected_events: number;
+  ongoing: boolean;
+  last_seen: string | null;
+  normal_per_weekday: number;
+  share_of_normal: number | null;
+  system_share_of_normal: number;
+}
+
+/** A system that is running but has stopped (or mostly stopped) sending some kinds of event. */
+export interface EventHealth { system: string; feed: string | null; items: EventHealthItem[]; still_sending: string[] }
+
+export interface NewSystem {
+  system: string;
+  status: 'new' | 'live';
+  first_seen: string;
+  last_seen: string;
+  events: number;
+  users: number;
+  history_days: number;
+  baseline_ready: boolean;
+  per_day: number;
+  feeds: string[];
+  devices: string[];
+  device_count: number;
+  actions: { action: string; events: number; share: number; first_seen: string; users: number }[];
+  type_ids: { type_id: string; action: string; events: number; first_seen: string }[];
+  object_types: { object_type: string; events: number; distinct_objects: number }[];
+  daily: { day: string; events: number; users: number }[];
+  top_user: { user: string; share: number } | null;
+  sample: { time: string; user: string | null; action: string; type_id: string; object_type: string | null; object_name: string | null; device: string }[];
+  notes: string[];
+  suggested_live_from: string;
+  live_from: string | null;
+  held_back: boolean;
+}
+
+export interface NewSystemBrief { system: string; first_seen: string; events: number; actions: string[]; status: string }
+
+export interface Overview { categories: CategoryCard[]; source_health: HealthPeriod[]; new_systems: NewSystemBrief[] }

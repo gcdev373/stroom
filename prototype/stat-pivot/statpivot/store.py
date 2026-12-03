@@ -19,7 +19,7 @@ from statpivot.ontology import EntityMap
 from statpivot.pivot import CompiledPivot, PivotSpec, canonical_dimension, compile_pivot
 
 TABLES = ["events", "stats", "findings", "source_health", "peer_groups", "new_values", "incidents",
-          "finding_incident"]
+          "finding_incident", "new_systems"]
 MAX_ROWS = 4000
 
 
@@ -129,7 +129,15 @@ class Store:
                                                       "source_degraded", "actor", "shape", "finding_count")}
                                   for i in items[:3]]})
         cards.sort(key=lambda c: (-c["high"], -c["open"], c["category"]))
-        return {"categories": cards, "source_health": self.health_summary()}
+        return {"categories": cards, "source_health": self.health_summary(),
+                "new_systems": [{"system": s["system"], "first_seen": s["first_seen"], "events": s["events"],
+                                 "actions": [a["action"] for a in s["actions"]], "status": s["status"]}
+                                for s in self.new_systems() if s["status"] == "new"]}
+
+    def new_systems(self) -> list[dict[str, Any]]:
+        """Systems first seen recently, newest first, each with its profile."""
+        return [{**json.loads(row["doc"]), "status": row["status"]}
+                for row in self.query("SELECT * FROM new_systems ORDER BY first_seen DESC")]
 
     def get_finding(self, finding_id: str) -> dict[str, Any] | None:
         """One finding by id."""

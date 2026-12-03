@@ -89,7 +89,8 @@ def test_reporting_spike_is_a_broad_service_usage_incident(trawled):
 def test_feed_problems_are_data_source_incidents_and_other_incidents_are_not_merged_in(trawled):
     _, _, incidents = trawled
     feeds = [i["doc"] for i in incidents if i["doc"]["category"] == "data_source"]
-    assert {d["primary"]["entity"] for d in feeds} == {"FEED-IDP", "FEED-APPS", "FEED-NET"}
+    # The three feed problems, plus the two event-type health stories (a system running but missing an event type).
+    assert {d["primary"]["entity"] for d in feeds} == {"FEED-IDP", "FEED-APPS", "FEED-NET", "Payroll", "HR Portal"}
     reporting = _reporting(incidents)["doc"]
     assert not any(e in reporting["systems"] for e in ("Identity",))
 
@@ -97,7 +98,8 @@ def test_feed_problems_are_data_source_incidents_and_other_incidents_are_not_mer
 @pytest.mark.slow
 def test_payroll_new_event_type_is_operational_change(trawled):
     _, _, incidents = trawled
-    doc = next(i["doc"] for i in incidents if i["doc"]["primary"]["entity"] == "Payroll")
+    doc = next(i["doc"] for i in incidents
+               if i["doc"]["primary"]["entity"] == "Payroll" and i["doc"]["primary"]["kind"] == "new_value")
     assert doc["category"] == "operational_change"
     assert "BulkAmendPayment" in doc["headline"]
 

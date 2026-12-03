@@ -1,5 +1,5 @@
 // Thin client for the backend API. The analyst's name is sent with every request (prototype identity).
-import type { AssessmentStatus, Finding, HealthPeriod, Incident, IncidentView, Ontology, Overview, PivotSpec, Rule, RuleDraft, SessionView, StepEntry } from './types';
+import type { AssessmentStatus, Finding, HealthPeriod, Incident, IncidentView, NewSystem, Ontology, Overview, PivotSpec, Rule, RuleDraft, SessionView, StepEntry } from './types';
 
 const USER_KEY = 'statpivot.user';
 
@@ -63,5 +63,9 @@ export const api = {
       `/api/sessions/${encodeURIComponent(sessionId)}/decision`, { decision, rationale, rule, ai_draft: aiDraft }),
   rules: (includeRevoked: boolean) => call<Rule[]>('GET', `/api/rules?include_revoked=${includeRevoked}`),
   revoke: (ruleId: string, reason: string) => call<Rule>('POST', `/api/rules/${encodeURIComponent(ruleId)}/revoke`, { reason }),
+  newSystems: () => call<NewSystem[]>('GET', '/api/new-systems'),
+  markLive: (system: string, rationale: string, start: string | null, expectedActions: string[]) =>
+    call<Rule>('POST', `/api/new-systems/${encodeURIComponent(system)}/live`,
+      { rationale, start, expected_actions: expectedActions.length ? expectedActions : null }),
   retrawl: () => call<Record<string, unknown>>('POST', '/api/retrawl'),
 };

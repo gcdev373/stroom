@@ -22,6 +22,8 @@ import duckdb
 
 from statpivot.chain import NET_KINDS, chain_concern, chain_headline, chain_keys, chain_summary, is_chain_finding
 from statpivot.contrib import enrich_finding
+from statpivot.healthdetect import EVENT_HEALTH_KINDS
+from statpivot.healthstory import health_headline, health_summary
 from statpivot.ontology import EntityMap
 
 GROUP_GAP = timedelta(hours=6)       # findings further apart than this are not the same incident
@@ -76,6 +78,10 @@ def related_keys(f: dict[str, Any], e: dict[str, Any], driver: str | None) -> se
     not merge unrelated incidents."""
     if f["entity_dim"] == "user":
         return {f["entity"]}
+    if f["kind"] in EVENT_HEALTH_KINDS:
+        # A missing or collapsed event type is about what we can see, not about what happened: it groups only with
+        # the same system's other event-type findings, never with the spikes, new types or late feeds around it.
+        return {f"event-health:{f['entity']}"}
     keys = {driver} if driver else set()
     if f["entity_dim"] == "system" or f["kind"] in ("latency", "drop"):
         keys.add(f["entity"])
@@ -145,6 +151,8 @@ def categorise(primary: dict[str, Any], e: dict[str, Any], members: list[dict[st
     degraded = any(m["source_health"] == "degraded" for m in members)
     if kinds & set(NET_KINDS):
         category = "security"
+    elif kinds & set(EVENT_HEALTH_KINDS):
+        category = "data_source"       # the system runs but we cannot see one kind of event
     elif primary["entity_dim"] == "feed":
         category = "data_source"
     elif primary["kind"] in ("off_hours", "drift") and e.get("actor"):
@@ -348,6 +356,11 @@ def build_incidents(con: duckdb.DuckDBPyConnection, entity_map: EntityMap,
         if chain:
             text, facts = chain_headline(chain)
             score = chain_concern(chain, crit, score)
+        health = health_summary(con, members)
+        if health and not chain:
+            text, facts = health_headline(health)
+            start = min(start, datetime.fromisoformat(health["items"][0]["start"]))
+            end = max(end, max(datetime.fromisoformat(i["end"]) for i in health["items"]))
         if change:
             facts.append(f"Change shortly before: {change['user']} on {change['system']} at {change['time'][:16]}"
                          + (f" - {change['description']}" if change["description"] else ""))
@@ -365,7 +378,7 @@ def build_incidents(con: duckdb.DuckDBPyConnection, entity_map: EntityMap,
             "start": str(start), "end": str(end), "change_record": change, "recent_changes": changes,
             "source_degraded": any(m["source_health"] == "degraded" for m in members),
             "status": "open" if any(m["status"] != "suppressed" for m in members) else "suppressed",
-            "evidence": {k: v for k, v in e.items() if k != "systems"}, "chain": chain,
+            "evidence": {k: v for k, v in e.items() if k != "systems"}, "chain": chain, "event_health": health,
             "primary": {k: primary[k] for k in ("kind", "entity_dim", "entity", "action", "measure", "bucket",
                                                 "grain", "value", "expected", "score")},
         })

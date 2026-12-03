@@ -53,3 +53,14 @@ nav.top .muted { color: #9aa6b4; }
 .badge.late, .badge.exceeded { background: #fff3e0; color: var(--warn); }
 .badge.source { background: #e8eef8; color: var(--accent); }
 .badge.suppressed { background: #eceff1; color: var(--muted); }
+
+.daily-bars { display: flex; align-items: flex-end; gap: 2px; height: 64px; padding: 2px 0; border-bottom: 1px solid var(--line); }
+.daily-bars span { flex: 1; min-width: 3px; background: var(--accent); border-radius: 1px 1px 0 0; }
+.new-system-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 1.2rem; }
+.new-system.live { opacity: 0.8; }
+.notes { margin: 0.4rem 0; padding-left: 1.2rem; color: var(--muted); font-size: 0.9rem; }
+.mark-live { margin-top: 0.6rem; padding: 0.7rem; border: 1px dashed var(--line); border-radius: 5px; }
+.mark-live label { display: block; margin: 0.4rem 0; font-size: 0.9rem; }
+.mark-live input, .mark-live textarea { display: block; width: 100%; max-width: 36rem; }
+.new-systems-card ul { margin: 0.3rem 0 0; padding-left: 1.1rem; }
+.event-health table { margin-bottom: 0.4rem; }

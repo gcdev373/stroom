@@ -27,6 +27,8 @@ from typing import Any
 import duckdb
 
 from statpivot.contrib import build_contributions
+from statpivot.healthdetect import build_event_health
+from statpivot.newsystems import build_new_systems as profile_new_systems
 from statpivot.incidents import build_incidents, incident_json
 from statpivot.netdetect import NetSettings, build_all as build_net_detectors
 from statpivot.ontology import EntityMap
@@ -54,6 +56,7 @@ class TrawlSettings:
     drift_z_threshold: float = 3.0
     drift_min_recent: float = 3.0
     new_value_learning_days: int = 14
+    new_system_window_days: int = 28  # a system first seen within this many days of the end of the data is "new"
     night_end_hour: int = 6          # hours 00:00-05:59 are "night" for the off-hours statistic
     night_min_events: int = 5        # an actor needs at least this many events at night in a day to be flagged
     night_multiple: float = 3.0      # ... and at least this multiple of their own previous nightly maximum
@@ -99,10 +102,11 @@ class Trawler:
     """Computes statistics, baselines and findings over ``events.parquet`` for one entity map."""
 
     def __init__(self, entity_map: EntityMap, settings: TrawlSettings | None = None,
-                 exclusions: list[Exclusion] | None = None):
+                 exclusions: list[Exclusion] | None = None, system_live: dict[str, datetime] | None = None):
         self.entity_map = entity_map
         self.settings = settings or TrawlSettings()
         self.exclusions = exclusions or []
+        self.system_live = system_live or {}          # systems declared live -> when their statistics start
         self.con = duckdb.connect()
         self.timings: dict[str, float] = {}
 
@@ -118,11 +122,31 @@ class Trawler:
 
     def load_events(self, events_path: Path) -> None:
         """Expose the events and fix the evaluation window from the data."""
-        self.con.execute(f"CREATE OR REPLACE VIEW events AS SELECT * FROM read_parquet({_q(str(events_path))})")
-        lo, hi = self.con.execute("SELECT min(event_time), max(event_time) FROM events").fetchone()
+        self.con.execute(f"CREATE OR REPLACE VIEW events_all AS SELECT * FROM read_parquet({_q(str(events_path))})")
+        lo, hi = self.con.execute("SELECT min(event_time), max(event_time) FROM events_all").fetchone()
         self.data_start = lo.replace(hour=0, minute=0, second=0, microsecond=0)
         self.data_end_day = hi.replace(hour=0, minute=0, second=0, microsecond=0)
         self.con.execute(f"SET VARIABLE data_end = TIMESTAMP {_q(str(self.data_end_day))}")
+        self.build_new_systems()
+
+    def build_new_systems(self) -> None:
+        """Profile the systems that first appeared recently, then hide the ones not yet live from the statistics.
+
+        ``events`` is what every statistic reads. It is ``events_all`` without the events of a system that is still new
+        (and without a live system's events from before it went live), so a system finding its feet neither raises
+        findings nor disturbs the baselines of its feed and hosts.
+        """
+        s = self.settings
+        gate = profile_new_systems(self.con, self.entity_map, self.data_start, self.data_end_day,
+                                   s.new_value_learning_days, s.new_system_window_days, self.system_live)
+        self.gate = gate
+        self.con.execute("CREATE OR REPLACE TABLE system_gate (system VARCHAR, live_from TIMESTAMP)")
+        if gate:
+            self.con.executemany("INSERT INTO system_gate VALUES (?, ?)", list(gate.items()))
+        self.con.execute(f"""
+            CREATE OR REPLACE VIEW events AS
+            SELECT e.* FROM events_all e LEFT JOIN system_gate g ON g.system = e.{self._col('system')}
+            WHERE g.system IS NULL OR e.event_time >= g.live_from""")
 
     def _hourly_dims(self) -> list[str]:
         hourly = []
@@ -316,11 +340,13 @@ class Trawler:
             SELECT '{name}' AS value_dim, {system_col} AS entity, {col} AS new_value,
                    min(event_time) AS first_seen, count(*) AS events,
                    count(DISTINCT {self._col('user')}) AS users, any_value(action) AS action
-            FROM events WHERE {col} IS NOT NULL GROUP BY ALL""" for name, col in targets]
+            FROM events_all WHERE {col} IS NOT NULL GROUP BY ALL""" for name, col in targets]
         self._timed("new_values", f"""
             CREATE OR REPLACE TABLE new_values AS
             SELECT * FROM ({' UNION ALL '.join(selects)})
-            WHERE first_seen >= TIMESTAMP {_q(str(self.data_start))} + INTERVAL {s.new_value_learning_days} DAY""")
+            WHERE first_seen >= TIMESTAMP {_q(str(self.data_start))} + INTERVAL {s.new_value_learning_days} DAY
+              -- a value a system was already sending before it went live (or while held back) is not "new"
+              AND NOT EXISTS (SELECT 1 FROM system_gate g WHERE g.system = entity AND first_seen < g.live_from)""")
 
     def build_source_health(self) -> None:
         """Hourly health per feed: silent, low, late or ok - whether we *cannot see*, not whether nothing happened."""
@@ -429,6 +455,13 @@ class Trawler:
                    CASE WHEN external THEN 22 ELSE 14 END + least(recent_failures, 6), src_ip
             FROM compromise
             UNION ALL
+            SELECT kind, grain, 'system', system, action, 'count', start, actual_events, expected_events, NULL, NULL,
+                   NULL, NULL, NULL, NULL,
+                   CASE WHEN kind = 'event_quiet' THEN least(14 + 2 * ln(1 + expected_events), 26)
+                        ELSE least(11 + 2 * ln(1 + expected_events - actual_events), 20) END,
+                   CAST(NULL AS VARCHAR)
+            FROM event_health
+            UNION ALL
             SELECT 'rare_command', 'hour', 'host', dest_host, 'Process', 'new_command',
                    date_trunc('hour', first_seen), runs, 0, NULL, NULL, NULL, NULL, NULL, NULL,
                    least(9 + 3 * ln(1 + runs), 18), command
@@ -439,6 +472,25 @@ class Trawler:
                    least(4 + ln(1 + events) + ln(1 + users), 12), new_value
             FROM new_values
             WHERE first_seen >= getvariable('data_end') - INTERVAL {s.eval_days - 1} DAY""")
+
+    def subsume_event_health(self) -> None:
+        """Drop the plain drops that an event-type finding already explains.
+
+        When HR Portal stops sending Search, the statistics also show a Search drop for the system, its host and its
+        feed (and for their distinct users). They are one fact, said once, by the event-type finding.
+        """
+        sys_col, dev_col, feed_col = self._col("system"), self._col("device"), self._col("feed")
+        self._timed("subsume", f"""
+            CREATE OR REPLACE TABLE system_sources AS
+            SELECT DISTINCT {sys_col} AS system, {dev_col} AS device, {feed_col} AS feed FROM events_all;
+            DELETE FROM candidates c
+            WHERE c.kind = 'drop' AND c.action <> '*' AND EXISTS (
+              SELECT 1 FROM event_health h
+              WHERE h.action = c.action AND c.bucket < h."end"
+                AND c.bucket + CASE WHEN c.grain = 'day' THEN INTERVAL 1 DAY ELSE INTERVAL 1 HOUR END > h.start
+                AND ((c.entity_dim = 'system' AND c.entity = h.system)
+                  OR (c.entity_dim = 'device' AND c.entity IN (SELECT device FROM system_sources WHERE system = h.system))
+                  OR (c.entity_dim = 'feed' AND c.entity IN (SELECT feed FROM system_sources WHERE system = h.system))))""")
 
     def build_findings(self) -> None:
         """Group candidates into findings, qualify them by source health and rank them."""
@@ -562,7 +614,9 @@ class Trawler:
         self.contrib_report = build_contributions(self.con, self.entity_map)
         self.build_off_hours()
         self.net_settings = build_net_detectors(self.con, self.settings.eval_days, NetSettings())
+        self.health_settings = build_event_health(self.con, self.settings.eval_days)
         self.build_candidates()
+        self.subsume_event_health()
         self.build_findings()
         self.apply_known_behaviours(rules or [])
         self.build_incident_tables()
@@ -575,6 +629,7 @@ class Trawler:
             "source_health": "SELECT * FROM source_health ORDER BY feed, bucket",
             "peer_groups": "SELECT * FROM peer_groups",
             "new_values": "SELECT * FROM new_values",
+            "new_systems": "SELECT * FROM new_systems ORDER BY first_seen DESC",
             "incidents": "SELECT * FROM incidents ORDER BY rank",
             "finding_incident": "SELECT * FROM finding_incident",
             "contrib": "SELECT * FROM contrib",

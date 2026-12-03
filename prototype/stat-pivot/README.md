@@ -161,6 +161,9 @@ Defined in `statpivot/world.py`, all in the final two weeks:
 | u0117 exports 28 restricted folders between 02:10 and 03:40 on a Saturday | one-actor security incident: off-hours, objects no peer touches |
 | wks-0412 scans ~600 ports on srv-fin-01 and sweeps 40 hosts; `svc-backup` then fails three logons from it and succeeds, elevates, runs `whoami`/`net`/`certutil`/encoded `powershell`/`sc`, installs a service and sends data to an outside address; the IDS alert reaches the log 23 minutes late | **one attack-chain incident** in kill-chain order, the top incident on the page |
 | 203.0.113.77 tries two passwords against each of 25 accounts at 03:00; `u0233` then logs on from it, an address never used for them, and exports 12 folders | **a second chain**: spray then a success from a new source |
+| HR Portal stops sending `Search` from Wednesday 14:00 while `View` and `Update` carry on | **event type gone quiet** (Data source health): the system and its feed look healthy |
+| Payroll `Export` falls to a tenth of normal from Thursday while `View` and `Create` are normal | **event type far below normal** (Data source health) |
+| Two applications appear for the first time: `Expenses` (four actions, hundreds of users) and `Badge Reader` (only `Authenticate`, one device) | listed under **New systems**; no findings, because there is no history to deviate from |
 
 ### Cyber-security incidents
 
@@ -181,6 +184,39 @@ failed attempts and ran 5 commands never seen on that server." The firewall's vo
 scan and is folded into it rather than listed as a separate "feed volume rose" finding. The incident page shows the
 sequence as five stages, and its automatic pivots ask what else the source touched, what the account did, what ran
 on the target, and where the data went.
+
+### Event-type health and new systems
+
+A feed or a whole system going silent is caught by the feed and system series. The more dangerous case is a system that
+keeps running while one kind of event disappears: nothing looks down, but anything that depends on those events is
+blind. "No Search events" means *we cannot see searches*, not *nobody searched*.
+
+`statpivot/healthdetect.py` reads the dense system x action series and raises, under **Data source health**:
+
+* **event quiet**: at least 6 consecutive zero hours where the same-hour-of-week baseline expected at least 20 events;
+* **event drop**: a day under a quarter of its baseline, for an event type that normally brings at least 15 a day.
+
+Both are raised only when the rest of the system is still sending (at least half of normal hourly, 60% daily); if
+everything went quiet it is a system or feed finding, and the drops it causes on the system, its hosts and its feed
+are folded into the one event-type finding. The thresholds are deliberately blunt: a rare event type (about one a
+day, like `Update`) can never be proved missing, and nights and weekends are judged against their own baseline, so
+they raise nothing. The incident page lists what is missing, since when, what was expected, and what is still
+arriving. Its automatic pivots ask what the system still sends, how long the type has been gone (judged against the
+baseline day by day), whether every host stopped, and what changed just before.
+
+**New systems** (`statpivot/newsystems.py`). A system first seen after the learning period and within the last 28 days
+has no history, so its first day is a "spike", its event types are "new", and it distorts the baselines of the feed
+and hosts it shares. Until an analyst declares it live its events are held out of the statistics (the `events` view
+the trawler reads excludes them; `events_all` is the unfiltered source used for the profile). It is profiled instead:
+what it sends, volume per day, users, devices, feeds, event and object types, a sample, and plain notes ("only one
+kind of action", "6 days of history: not enough for a baseline"). Security sources (identity, firewall, EDR, OS audit)
+are listed but never held back, because their few events are the evidence in attack chains.
+
+**Mark live** creates a `system_live` rule (a rationale is required; it is versioned and can be revoked; it does not
+expire). The system's statistics start at the date given, so the ramp-up before it is not mistaken for an anomaly, and
+from then on a missing or new event type becomes a Data source health incident. Optionally the analyst records the
+event types it should send. Like every rule it applies at the next re-trawl (**Re-trawl now**); revoking it returns
+the system to the New systems list.
 
 ## Loading the same data into Stroom
 

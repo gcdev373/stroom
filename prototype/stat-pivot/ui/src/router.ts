@@ -7,6 +7,7 @@
 //   #/incident/<id>/finding/<fid>    the same page, charting one finding of the incident (optionally /step/<i>)
 //   #/findings                       the raw findings list
 //   #/finding/<findingId>            a finding: resolves to its incident's page, focused on it
+//   #/new-systems                    systems first seen recently, to review and declare live
 //   #/health                         source health
 //   #/rules                          known behaviours
 import { useEffect, useState } from 'react';
@@ -18,6 +19,7 @@ export type Route =
   | { name: 'findings' }
   | { name: 'finding'; findingId: string; step: number | null }
   | { name: 'health' }
+  | { name: 'new-systems' }
   | { name: 'rules' };
 
 export function parse(hash: string): Route {
@@ -39,6 +41,7 @@ export function parse(hash: string): Route {
   if (parts[0] === 'finding' && parts[1]) return { name: 'finding', findingId: parts[1], step: validStep };
   if (parts[0] === 'findings') return { name: 'findings' };
   if (parts[0] === 'health') return { name: 'health' };
+  if (parts[0] === 'new-systems') return { name: 'new-systems' };
   if (parts[0] === 'rules') return { name: 'rules' };
   return { name: 'overview' };
 }
@@ -59,6 +62,8 @@ export function href(route: Route): string {
       return '#/findings';
     case 'health':
       return '#/health';
+    case 'new-systems':
+      return '#/new-systems';
     case 'rules':
       return '#/rules';
     default:

@@ -5,6 +5,7 @@ import { FindingPage, IncidentPage } from './IncidentPage';
 import { CategoryList, Overview } from './Overview';
 import { useRoute } from './router';
 import type { Ontology } from './types';
+import { NewSystems } from './NewSystems';
 import { FindingsList, Rules, SourceHealth } from './Views';
 import './styles.css';
 
@@ -38,6 +39,7 @@ function App() {
         <a href="#/" className={['overview', 'category', 'incident'].includes(route.name) ? 'active' : ''}>Overview</a>
         <a href="#/findings" className={route.name === 'findings' || route.name === 'finding' ? 'active' : ''}>All findings</a>
         <a href="#/health" className={route.name === 'health' ? 'active' : ''}>Source health</a>
+        <a href="#/new-systems" className={route.name === 'new-systems' ? 'active' : ''}>New systems</a>
         <a href="#/rules" className={route.name === 'rules' ? 'active' : ''}>Known behaviours</a>
         <span className="spacer" />
         <span className="muted small">{engine}</span>
@@ -52,6 +54,7 @@ function App() {
         {route.name === 'findings' && <FindingsList />}
         {route.name === 'finding' && <FindingPage findingId={route.findingId} step={route.step} ontology={ontology} />}
         {route.name === 'health' && <SourceHealth />}
+        {route.name === 'new-systems' && <NewSystems />}
         {route.name === 'rules' && <Rules />}
       </div>
     </>

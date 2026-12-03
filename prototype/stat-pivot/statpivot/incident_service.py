@@ -176,7 +176,7 @@ class IncidentService:
 def _incident_for_model(incident: dict[str, Any]) -> dict[str, Any]:
     keep = ("headline", "facts", "category", "concern_level", "shape", "actor", "actor_department", "distinct_users",
             "top_share", "systems", "start", "end", "change_record", "recent_changes", "source_degraded", "evidence",
-            "primary", "finding_count", "chain")
+            "primary", "finding_count", "chain", "event_health")
     return {key: incident.get(key) for key in keep}
 
 

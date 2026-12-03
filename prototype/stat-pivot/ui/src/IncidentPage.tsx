@@ -5,7 +5,7 @@ import { api } from './api';
 import { AssessmentPanel } from './Assessment';
 import { BaselineChart } from './charts';
 import { findingTitle, measureLabel } from './format';
-import { AutoPivotCard, ChainTimeline, Story, WhoIsInvolved } from './IncidentParts';
+import { AutoPivotCard, ChainTimeline, EventHealthPanel, Story, WhoIsInvolved } from './IncidentParts';
 import { go, replace } from './router';
 import { Triage } from './Triage';
 import type { AssessmentStatus, Ontology, PivotSpec, ProposedStep } from './types';
@@ -97,6 +97,7 @@ export function IncidentPage({ incidentId, step, focus = null, ontology }: {
       <a href={`#/category/${incident.category}`} className="link">← {incident.category.replace('_', ' ')}</a>
       <Story incident={incident} />
       <ChainTimeline incident={incident} />
+      <EventHealthPanel incident={incident} />
       <div className="incident-grid">
         <WhoIsInvolved incident={incident} />
         <section className="panel">

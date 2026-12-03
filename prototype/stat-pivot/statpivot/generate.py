@@ -34,6 +34,8 @@ class Generator:
 
     def __init__(self, seed: int = 7, users: int = 2400, weeks: int = world.DEFAULT_WEEKS):
         self.rng = random.Random(seed)
+        # The later stories draw from their own stream, so adding one never changes the data of the earlier ones.
+        self.extra_rng = random.Random(f"{seed}-extra")
         self.weeks = weeks
         self.days = weeks * 7
         self.stories = {story.key: story for story in world.stories(weeks)}
@@ -93,17 +95,32 @@ class Generator:
         outage = self.stories["feed_outage"]
         if spec.feed == "FEED-IDP" and outage.start <= event_time < outage.end:
             return  # the forwarder was down: the event happened but was never received
+        # Draw exactly what a written event would draw, so that suppressing one never shifts the random stream (and so
+        # never changes the data of the other stories).
+        receipt, device = self._receipt(spec.feed, event_time), self.rng.choice(spec.hosts)
+        if self._not_logged(spec, action, event_time):
+            return  # the system ran, but stopped writing this kind of event
         self._next_id += 1
         department = (None if user is None else
                       self.department.get(user, "Service Accounts" if user.startswith("svc") else "IT"))
         self.rows.append([
-            f"e{self._next_id:08d}", event_time, self._receipt(spec.feed, event_time), spec.feed,
-            spec.generator, spec.name, "Production", self.rng.choice(spec.hosts), spec.site,
+            f"e{self._next_id:08d}", event_time, receipt, spec.feed,
+            spec.generator, spec.name, "Production", device, spec.site,
             extra.get("client_ip") or self.client_ip.get(user, "10.250.0.10"), user, department, action, type_id,
             object_type, object_name, success, description,
             extra.get("src_host"), extra.get("dest_host"), extra.get("dest_port"), extra.get("src_ip"),
             extra.get("command"), extra.get("logon_reason"), extra.get("logon_type"), extra.get("alert_severity"),
         ])
+
+    def _not_logged(self, spec: SystemSpec, action: str, when: datetime) -> bool:
+        """Event types a system has stopped (or mostly stopped) writing, for the data-source health stories."""
+        quiet = self.stories["search_gone_quiet"]
+        if spec.name == "HR Portal" and action == "Search" and quiet.start <= when:
+            return True
+        collapsed = self.stories["export_collapsed"]
+        if spec.name == "Payroll" and action == "Export" and collapsed.start <= when:
+            return self.extra_rng.random() > 0.1    # about one record in ten is still written
+        return False
 
     # ------------------------------------------------------------------ behaviour
 
@@ -114,6 +131,7 @@ class Generator:
             active_today: set[str] = set()
             for spec in world.SYSTEMS:
                 active_today |= self._system_day(spec, day)
+            active_today |= self._new_system_day(day)
             self._identity_day(day, active_today)
             self._admin_changes(day)
             gen_security.background(self, day)
@@ -123,6 +141,25 @@ class Generator:
         self._night_exports()
         gen_security.scan_and_pivot(self)
         gen_security.password_spray(self)
+
+    def _new_system_day(self, day: datetime) -> set[str]:
+        """Expenses (a normal application going live) and Badge Reader (a thin integration) from their first day."""
+        start = self.stories["new_systems"].start.replace(hour=0, minute=0, second=0, microsecond=0)
+        main_rng, self.rng = self.rng, self.extra_rng
+        try:
+            if day >= start:
+                expenses = world.EXPENSES
+                if expenses.name not in self.pools:
+                    self.pools[expenses.name] = self._pool(expenses)
+                self._system_day(expenses, day)
+            if day >= start + timedelta(days=3) and day.weekday() < 5:
+                for _ in range(self._poisson(40)):
+                    self.emit(world.BADGE_READER, self._time_in_day(day),
+                              "u%04d" % self.rng.randint(1, len(self.users)), "Authenticate", "BadgeSwipe", "Object",
+                              "door-%02d" % self.rng.randint(1, 4), dest_host="badge-gw-01")
+        finally:
+            self.rng = main_rng
+        return set()      # the new systems' users are not added to the identity activity, which keeps its data as it was
 
     def _system_day(self, spec: SystemSpec, day: datetime) -> set[str]:
         probability = spec.weekday_active if day.weekday() < 5 else spec.weekend_active

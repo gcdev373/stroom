@@ -88,8 +88,10 @@ class StateStore:
         Validity is measured on the *data* timeline (bucket times), anchored at the finding the rule came from,
         so it behaves the same for replayed or synthetic data as for live data.
         """
-        if kind not in ("known_behaviour", "baseline_exclusion", "baseline_reset", "watch"):
+        if kind not in ("known_behaviour", "baseline_exclusion", "baseline_reset", "watch", "system_live"):
             raise StateError(f"Unknown rule kind '{kind}'")
+        if kind == "system_live":
+            return self._validate_system_live(body)
         for key in ("entity_dim", "entity"):
             if not str(body.get(key) or "").strip():
                 raise StateError(f"A rule needs a scope: '{key}' is required")
@@ -129,6 +131,27 @@ class StateStore:
         if expires - valid_from > timedelta(days=MAX_RULE_DAYS):
             raise StateError(f"Rules may last at most {MAX_RULE_DAYS} days; they must be reviewed")
         return clean
+
+    @staticmethod
+    def _validate_system_live(body: dict[str, Any]) -> dict[str, Any]:
+        """A declaration that a new system is in service from ``start``: its statistics begin then.
+
+        Unlike a suppression it does not expire (a system does not stop being live after 90 days); it stays until
+        revoked, and the Rules page shows it. ``expected_actions`` optionally records what it should send.
+        """
+        system = str(body.get("entity") or "").strip()
+        if body.get("entity_dim") not in (None, "system") or not system:
+            raise StateError("A live declaration names a system: entity_dim 'system' and an entity")
+        clean: dict[str, Any] = {"entity_dim": "system", "entity": system, "start": _iso(body.get("start"), "start")}
+        expected = [str(a).strip() for a in (body.get("expected_actions") or []) if str(a).strip()]
+        if expected:
+            clean["expected_actions"] = sorted(set(expected))
+        return clean
+
+    def live_systems(self) -> dict[str, datetime]:
+        """Systems declared live and the time their statistics start."""
+        return {rule["body"]["entity"]: datetime.fromisoformat(rule["body"]["start"])
+                for rule in self.list_rules() if rule["kind"] == "system_live"}
 
     def add_rule(self, kind: str, body: dict[str, Any], user: str, anchor: datetime, finding_id: str | None = None,
                  decision_id: str | None = None, reason: str | None = None) -> dict[str, Any]:

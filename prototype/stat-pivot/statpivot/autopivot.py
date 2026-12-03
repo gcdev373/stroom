@@ -239,6 +239,54 @@ def _outbound_takeaway(rows, _overlay) -> str:
     return f"{total:,.0f} connections to {label}, an address outside the estate."
 
 
+def gone_takeaway(rows, overlay) -> str:
+    """When an event type was last at a normal level, and for how many days since it has been (nearly) absent.
+
+    The rows only hold days that had events; the overlay is the dense, zero-filled series with its baseline, so
+    silent days are judged against what each day was expected to bring.
+    """
+    days = sorted((str(p["bucket"])[:10], _num(p), _num(p, "expected")) for p in (overlay or []))
+    if not days:
+        return "No baseline for this event type in the window." if not rows else "Events are arriving in the window."
+    low = [value <= 0.25 * expected for _, value, expected in days]
+    gone = 0
+    for flag in reversed(low):
+        if not flag:
+            break
+        gone += 1
+    last = next((day for (day, _, _), flag in zip(reversed(days), reversed(low)) if not flag), None)
+    if not gone:
+        return "It is arriving at a normal level on the latest day."
+    since = f"; last at a normal level on {last}" if last else ""
+    return f"Absent or far below normal for the latest {gone} day(s){since}."
+
+
+def _health_plan(incident: dict[str, Any], from_h: float, to_h: float, day: str) -> list[AutoStep]:
+    """Pivots for a missing event type: what still arrives, how long it has been gone, which hosts, what changed."""
+    health = incident["event_health"]
+    system, action = health["system"], health["items"][0]["action"]
+    scope = [("system", "eq", [system])]
+    return [
+        AutoStep("still_arriving", spec(
+            f"What is {system} still sending?", "If the other event types are normal, the system is up and only "
+            "this one has gone missing.", "breakdown", scope, from_h - 24 * 7, to_h, "count", ["action"], "day",
+            view="timeline", limit=8), count_rows_takeaway("event types", "Nothing from this system in the window.")),
+        AutoStep("event_history", spec(
+            f"How long has {action} been missing?", "The learned normal for this event type, against what arrived.",
+            "history", scope + [("action", "eq", [action])], -24 * 21, to_h, "count", [], "day", compare="baseline",
+            view="timeline", limit=60), gone_takeaway),
+        AutoStep("which_hosts", spec(
+            f"Did every host stop sending {action}?", "One host stopping points at a host or its agent; all hosts "
+            "stopping points at the application or a release.", "breakdown", scope + [("action", "eq", [action])],
+            from_h - 24 * 7, to_h, "count", ["device"], "day", view="timeline", limit=8),
+            count_rows_takeaway("hosts", "No host sent it in this window.")),
+        AutoStep("what_changed", spec(
+            "What changed just before?", "A release or logging change that could have dropped this event type.",
+            "what_changed", [("system", "in", [system]), ("action", "in", CHANGE_ACTIONS)], from_h - 48, to_h,
+            "count", ["user", "description"], limit=10), changes_takeaway),
+    ]
+
+
 def _chain_plan(incident: dict[str, Any], from_h: float, to_h: float, day: str) -> list[AutoStep]:
     """Pivots for an attack chain: the source's reach, the account's activity, the commands, the outbound traffic."""
     chain = incident["chain"]
@@ -313,7 +361,9 @@ def plan(incident: dict[str, Any]) -> list[AutoStep]:
     action_filter = [("action", "eq", [action])] if action else []
     from_h, to_h = _span_hours(incident)
     day = str(p["bucket"])[:10]
-    if p["entity_dim"] == "feed":
+    if incident.get("event_health"):
+        steps = _health_plan(incident, from_h, to_h, day)
+    elif p["entity_dim"] == "feed":
         steps = _feed_plan(incident, from_h, to_h, day)
     elif incident["shape"] == "one_actor" and incident.get("actor"):
         steps = _actor_plan(incident, from_h, to_h, day, action_filter)

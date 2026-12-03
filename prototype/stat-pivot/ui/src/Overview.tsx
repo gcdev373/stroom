@@ -31,6 +31,18 @@ export function Overview() {
       <div className="category-grid">
         {data.categories.map((card) => <CategoryCardView key={card.category} card={card} />)}
       </div>
+      {data.new_systems.length > 0 && (
+        <article className="panel new-systems-card">
+          <h2><a href="#/new-systems">New systems</a></h2>
+          <p className="muted small">First seen recently and held out of the statistics until you declare them live.</p>
+          <ul>
+            {data.new_systems.map((s) => (
+              <li key={s.system}><a href="#/new-systems"><strong>{s.system}</strong></a>{' '}
+                <span className="muted small">since {when(s.first_seen)} · {s.events.toLocaleString()} events · {s.actions.join(', ')}</span></li>
+            ))}
+          </ul>
+        </article>
+      )}
     </section>
   );
 }

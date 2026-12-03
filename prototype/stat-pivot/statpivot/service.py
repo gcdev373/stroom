@@ -186,12 +186,31 @@ class TriageService:
         self._append(session, {"type": "decision", **outcome, "rationale": rationale, "user": session.user})
         return outcome
 
+    def mark_live(self, system: str, user: str, rationale: str, start: str | None,
+                  expected_actions: list[str] | None) -> dict[str, Any]:
+        """Declare a new system live: its statistics start at ``start`` (default: the suggested date).
+
+        The rule is stored now and applied by the next trawl (which this does not run: re-trawling is explicit).
+        """
+        if not rationale or not rationale.strip():
+            raise StateError("A rationale is required")
+        known = {s["system"]: s for s in self.store.new_systems()}
+        if system not in known:
+            raise NotFound(f"'{system}' is not a new system")
+        if known[system]["status"] == "live":
+            raise StateError(f"'{system}' is already live")
+        when = start or known[system]["suggested_live_from"]
+        body = {"entity_dim": "system", "entity": system, "start": when, "expected_actions": expected_actions}
+        return self.state.add_rule("system_live", body, user, datetime.fromisoformat(when), None, None,
+                                   rationale.strip())
+
     def retrawl(self) -> dict[str, Any]:
         """Re-run the trawler with the current rules and exclusions, then reload the store."""
         from statpivot.trawl import Trawler, exclusions_from_rules
 
         known, exclusions = self.state.trawl_inputs()
-        result = Trawler(self.entity_map, exclusions=exclusions_from_rules(exclusions)).run(
+        result = Trawler(self.entity_map, exclusions=exclusions_from_rules(exclusions),
+                         system_live=self.state.live_systems()).run(
             self.config.data_dir / "events.parquet", self.config.data_dir, rules=known)
         self.store.reload()
         return result.report

@@ -65,7 +65,9 @@ export function Rules() {
               <td>{String(r.body.entity_dim)}={String(r.body.entity)}{r.body.action ? ` · ${String(r.body.action)}` : ''}
                 {r.body.measure ? ` · ${String(r.body.measure)}` : ''}</td>
               <td>{r.body.ceiling !== undefined ? num(Number(r.body.ceiling)) : '-'}</td>
-              <td>{when(String(r.body.valid_from))} → {when(String(r.body.expires))}</td>
+              <td>{r.kind === 'system_live'
+                ? `live from ${when(String(r.body.start))}${Array.isArray(r.body.expected_actions) ? ` · sends ${(r.body.expected_actions as string[]).join(', ')}` : ''}`
+                : `${when(String(r.body.valid_from))} → ${when(String(r.body.expires))}`}</td>
               <td>{r.user}</td>
               <td>{r.reason}</td>
               <td>{r.status === 'active' ? <button className="link" onClick={() => revoke(r)}>Revoke</button> : r.status}</td>

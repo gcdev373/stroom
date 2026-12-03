@@ -59,6 +59,36 @@ export function ChainTimeline({ incident }: { incident: Incident }) {
   );
 }
 
+/** What we cannot see: event types a running system has stopped sending, with what is still arriving. */
+export function EventHealthPanel({ incident }: { incident: Incident }) {
+  const health = incident.event_health;
+  if (!health) return null;
+  return (
+    <section className="panel event-health" aria-label="Missing event types">
+      <h2>What we cannot see from {health.system}</h2>
+      <table>
+        <thead><tr><th>Event type</th><th>Since</th><th>Expected</th><th>Seen</th><th>Last at a normal level</th></tr></thead>
+        <tbody>
+          {health.items.map((item) => (
+            <tr key={`${item.kind}-${item.action}-${item.start}`}>
+              <td>{item.action} <span className={`badge ${item.kind === 'event_quiet' ? 'silent' : 'low'}`}>
+                {item.kind === 'event_quiet' ? 'none' : 'far fewer'}</span></td>
+              <td>{when(item.start)}{item.ongoing ? ' (still missing)' : ''}</td>
+              <td>{num(item.expected_events)}</td>
+              <td>{num(item.actual_events)}</td>
+              <td>{item.last_seen ? when(item.last_seen) : '-'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {health.still_sending.length > 0 && (
+        <p className="muted small">Still arriving from {health.system}: {health.still_sending.slice(0, 5).join(', ')}.
+          The system and its feed look healthy, so this is about what is logged, not about the system being down.</p>
+      )}
+    </section>
+  );
+}
+
 export function WhoIsInvolved({ incident }: { incident: Incident }) {
   const e = incident.evidence;
   return (

@@ -42,6 +42,12 @@ def test_findings_list_is_short(built):
 def test_every_planted_story_is_found_in_the_top_findings(built, story):
     data_dir, _ = built
     expected = story.expected_finding
+    if expected["measure"] == "new_system":
+        # A brand-new system is not a finding (it has no history to deviate from); it is listed for review.
+        listed = duckdb.connect().execute(
+            f"SELECT system FROM '{data_dir / 'new_systems.parquet'}' WHERE status = 'new'").fetchall()
+        assert {name for (name,) in listed} >= set(story.related), listed
+        return
     # A story is found when a finding for its entity sits in an incident that a person would be shown: raw finding
     # ranks are a poor guide once one event produces many findings, so check the incident's concern and rank.
     con = duckdb.connect()
