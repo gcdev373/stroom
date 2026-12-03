@@ -16,7 +16,7 @@ from typing import Any
 import duckdb
 
 from statpivot.ontology import EntityMap
-from statpivot.pivot import CompiledPivot, PivotSpec, compile_pivot
+from statpivot.pivot import CompiledPivot, PivotSpec, canonical_dimension, compile_pivot
 
 TABLES = ["events", "stats", "findings", "source_health", "peer_groups", "new_values", "incidents",
           "finding_incident"]
@@ -184,13 +184,9 @@ class Store:
             SELECT feed, status, min(bucket) AS start, max(bucket) + INTERVAL 1 HOUR AS "end", count(*) AS hours
             FROM bad GROUP BY feed, status, grp ORDER BY start""")
 
-    # Entity dimensions that findings use but that are named differently in the entity map: a scanning host is the
-    # ``src_host`` dimension, an address is ``src_ip``.
-    _FINDING_DIMENSIONS = {"host": "src_host", "address": "src_ip"}
-
     def _entity_column(self, entity_dim: str) -> str:
-        """The events column for a finding's entity dimension."""
-        return self.entity_map.dimensions[self._FINDING_DIMENSIONS.get(entity_dim, entity_dim)].column
+        """The events column for a finding's entity dimension (a scanning host is ``src_host``, an address ``src_ip``)."""
+        return self.entity_map.dimensions[canonical_dimension(entity_dim)].column
 
     def entity_profile(self, entity_dim: str, entity: str) -> dict[str, Any]:
         """What the model knows about an entity: volumes, actions, peer group, first and last seen."""
@@ -212,7 +208,7 @@ class Store:
         """A handful of raw events, using entity-map columns only."""
         clauses, params = ["event_time >= ?", "event_time < ?"], [start, end]
         for dim, value in filters.items():
-            clauses.append(f"{self.entity_map.dimensions[dim].column} = ?")
+            clauses.append(f"{self._entity_column(dim)} = ?")
             params.append(value)
         return self.query(f"""
             SELECT event_time, receipt_time, feed, system_name, device_host, user_id, user_department, action,

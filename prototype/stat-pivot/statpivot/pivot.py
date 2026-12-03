@@ -67,6 +67,23 @@ SPEC_JSON_SCHEMA: dict[str, Any] = {
 }
 
 
+# A finding names the kind of thing it is about ("host", "address"); the entity map names the dimension that holds it
+# ("src_host", "src_ip"). The model and the UI naturally reuse the finding's word as a filter, so both spellings are
+# accepted and translated here, once, for every spec however it was made.
+DIMENSION_ALIASES = {"host": "src_host", "address": "src_ip"}
+
+
+def canonical_dimension(name: str) -> str:
+    """The entity-map dimension for a name that may be a finding's entity dimension (e.g. 'address' -> 'src_ip')."""
+    return DIMENSION_ALIASES.get(name, name)
+
+
+def _canonical_measure(measure: str) -> str:
+    """'distinct:address' -> 'distinct:src_ip'."""
+    head, sep, tail = measure.partition(":")
+    return f"{head}:{canonical_dimension(tail)}" if sep else measure
+
+
 class PivotError(ValueError):
     """The spec is invalid. The message is written for the AI (or analyst) to repair it."""
 
@@ -114,14 +131,15 @@ class PivotSpec:
                 title=str(data.get("title") or "Untitled step")[:120],
                 rationale=str(data.get("rationale") or "")[:400],
                 intent=str(data.get("intent") or "custom"),
-                filters=[Filter(str(item["dim"]), str(item.get("op", "eq")), [str(v) for v in item["values"]])
+                filters=[Filter(canonical_dimension(str(item["dim"])), str(item.get("op", "eq")),
+                                [str(v) for v in item["values"]])
                          for item in data.get("filters") or []],
                 window=Window(anchor=str(window.get("anchor", "finding")),
                               from_hours=float(window.get("from_hours", -24) or 0),
                               to_hours=float(window.get("to_hours", 24) or 0),
                               start=window.get("start"), end=window.get("end")),
-                measure=str(data.get("measure") or "count"),
-                group_by=[str(item) for item in data.get("group_by") or []],
+                measure=_canonical_measure(str(data.get("measure") or "count")),
+                group_by=[canonical_dimension(str(item)) for item in data.get("group_by") or []],
                 time_grain=str(data.get("time_grain") or "none"),
                 compare=str(data.get("compare") or "none"),
                 view=str(data.get("view") or "table"),
