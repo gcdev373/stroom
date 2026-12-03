@@ -157,6 +157,8 @@ class EntityMap:
     curation_report: dict[str, Any]
     categories: dict[str, dict[str, str]] = field(default_factory=dict)
     criticality: dict[str, Any] = field(default_factory=dict)
+    # What counts as normal working time: the default window for benign behaviour that people initiate.
+    working_hours: dict[str, Any] = field(default_factory=lambda: {"weekdays": [1, 2, 3, 4, 5], "hours": [8, 17]})
 
     def criticality_of(self, entity_dim: str, entity: str) -> float:
         """How much an entity matters, 0-1, from the curation file."""
@@ -188,11 +190,22 @@ class EntityMap:
             "actions": self.actions,
             "curation_report": self.curation_report,
             "categories": self.categories,
+            "working_hours": self.working_hours,
         }
 
 
 class CurationError(ValueError):
     """Raised when the curation file refers to something the schema does not contain."""
+
+
+def _working_hours(spec: dict[str, Any] | None) -> dict[str, Any]:
+    """Validated working hours: ISO weekdays 1-7 and an inclusive [from, to] hour range (08:00-17:59 is [8, 17])."""
+    spec = spec or {}
+    weekdays = sorted({int(d) for d in spec.get("weekdays", [1, 2, 3, 4, 5])})
+    lo, hi = (int(h) for h in spec.get("hours", [8, 17]))
+    if not weekdays or not all(1 <= d <= 7 for d in weekdays) or not 0 <= lo <= hi <= 23:
+        raise CurationError("working_hours needs ISO weekdays 1-7 and hours [from, to] within 0-23")
+    return {"weekdays": weekdays, "hours": [lo, hi]}
 
 
 def build_entity_map(ontology: Ontology, curation_path: Path) -> EntityMap:
@@ -254,6 +267,7 @@ def build_entity_map(ontology: Ontology, curation_path: Path) -> EntityMap:
         curation_report=report,
         categories=dict(curation.get("categories") or {}),
         criticality=dict(curation.get("criticality") or {}),
+        working_hours=_working_hours(curation.get("working_hours")),
     )
 
 

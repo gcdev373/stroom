@@ -61,6 +61,13 @@ class MarkLive(BaseModel):
     expected_actions: list[str] | None = None
 
 
+class NewNormalPreview(BaseModel):
+    scope: list[dict[str, str]]
+    weekdays: list[int] | None = None
+    hours: list[int] | None = None
+    level: float = Field(gt=0)
+
+
 class Revoke(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
@@ -171,6 +178,51 @@ def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = N
     @app.post("/api/sessions/{session_id}/draft")
     def draft(session_id: str, body: Draft, _: str = Depends(current_user)) -> dict[str, Any]:
         return service.draft_decision(session_id, body.decision)
+
+    @app.get("/api/sessions/{session_id}/new-normal")
+    def new_normal(session_id: str, _: str = Depends(current_user)) -> dict[str, Any]:
+        return service.new_normal_options(session_id)
+
+    @app.post("/api/sessions/{session_id}/new-normal/preview")
+    def new_normal_preview(session_id: str, body: NewNormalPreview, _: str = Depends(current_user)) -> dict[str, Any]:
+        return service.new_normal_preview(session_id, body.scope, body.weekdays, body.hours, body.level)
+
+    @app.get("/api/graph")
+    def graph(centre: list[str] | None = None, incident: str | None = None, depth: int = 1, cap: int = 60,
+              days: int | None = None, rels: list[str] | None = None) -> dict[str, Any]:
+        """A neighbourhood: of the given nodes (``kind:name``) or of everything an incident is about."""
+        from statpivot.graph import incident_centres
+
+        centres = list(centre or [])
+        if incident:
+            found = service.store.get_incident(incident)
+            if not found:
+                raise NotFound(f"No incident {incident}")
+            centres += [c for c in incident_centres(found) if c not in centres]
+        if not centres:
+            raise HTTPException(422, "Give a centre (kind:name) or an incident")
+        return service.store.graph(centres, depth, cap, days, rels)
+
+    @app.get("/api/graph/estate")
+    def graph_estate() -> dict[str, Any]:
+        return service.store.estate()
+
+    @app.get("/api/entities")
+    def entities(q: str = "", kind: str | None = None) -> list[dict[str, Any]]:
+        return service.store.entities(q, kind)
+
+    @app.get("/api/entities/{kind}/{name:path}")
+    def entity(kind: str, name: str) -> dict[str, Any]:
+        found = service.store.entity(kind, name)
+        if not found:
+            raise NotFound(f"No {kind} named {name}")
+        return found
+
+    @app.get("/api/closed")
+    def closed() -> list[dict[str, Any]]:
+        by_id = {i["incident_id"]: i for i in service.store.closed_incidents()}
+        return [{**closure, "headline": (by_id.get(closure["incident_id"]) or {}).get("headline")}
+                for closure in service.state.closures()]
 
     @app.post("/api/sessions/{session_id}/decision")
     def decide(session_id: str, body: Decide, _: str = Depends(current_user)) -> dict[str, Any]:

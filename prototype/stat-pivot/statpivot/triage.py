@@ -123,6 +123,8 @@ class Engine(Protocol):
     def draft_rule(self, context: dict[str, Any], trail: list[dict[str, Any]], decision: str | None) -> dict[str, Any]:
         ...
 
+    def advise_scope(self, context: dict[str, Any], candidates: list[dict[str, Any]]) -> dict[str, Any]: ...
+
 
 def _tool(name: str, description: str, properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
     return {"type": "function", "function": {
@@ -341,6 +343,20 @@ class LlmEngine:
                     {"role": "user", "content": ask + " Mark each hypothesis supported, ruled_out or open, citing "
                                                       "step ids, and propose next steps (none if resolved)."}]
         return self._loop(messages, tools, self.llm.reasoning_effort_assess)
+
+    def advise_scope(self, context: dict[str, Any], candidates: list[dict[str, Any]]) -> dict[str, Any]:
+        """Pick what a new normal is about from the candidates the system worked out. Anything the model says that is
+        not one of them is discarded in favour of the rule-based advice (see :mod:`statpivot.scopeadvice`)."""
+        from statpivot.scopeadvice import (ADVICE_PROMPT, ADVICE_SCHEMA, candidates_for_model, rule_based_advice,
+                                           validate_advice)
+
+        messages = [{"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": data_block("incident_context", context)},
+                    {"role": "user", "content": data_block("candidates", candidates_for_model(candidates))},
+                    {"role": "user", "content": ADVICE_PROMPT}]
+        answer, _ = self._structured(messages, "scope_advice", ADVICE_SCHEMA, self.llm.reasoning_effort_propose)
+        self._audit({"kind": "scope_advice", "messages": messages, "answer": answer})
+        return validate_advice(answer, candidates) or rule_based_advice(candidates)
 
     def draft_rule(self, context: dict[str, Any], trail: list[dict[str, Any]], decision: str | None) -> dict[str, Any]:
         hint = f" The analyst is leaning towards '{decision}'." if decision else ""

@@ -135,6 +135,91 @@ export interface Rule {
   body: Record<string, unknown>;
 }
 
+export interface NewNormalWindow { weekdays: number[] | null; hours: number[] | null; covers: number; level: number }
+
+export interface NewNormalCandidate {
+  scope: { column: string; value: string }[];
+  label: string;
+  kind: string;
+  share: number;
+  other_users: number;
+  why: string;
+  window: string;
+  windows: Record<string, NewNormalWindow>;
+  observed_per_day: number;
+  level: number;
+  outside_working_hours: boolean;
+}
+
+/** What a finding's behaviour could be the new normal of, with the assistant's recommendation. */
+export interface NewNormalOptions {
+  candidates: NewNormalCandidate[];
+  advice: { choice: number; window: string; reason: string; question: string | null; rationale: string };
+  preview: { days: number; active_days: number; events: number; busiest_day: number; days_over_level: number } | null;
+  working_hours: { weekdays: number[]; hours: number[] };
+  margin: number;
+  engine: string;
+}
+
+export interface NewNormalValue { scope: { column: string; value: string }[]; level: number; weekdays: number[] | null; hours: number[] | null }
+
+export interface ClosedIncident {
+  closure_id: string;
+  incident_id: string;
+  finding_ids: string[];
+  decision: string;
+  user: string;
+  created: string;
+  rationale: string | null;
+  summary: string | null;
+  rule_id: string | null;
+  active: boolean;
+  headline: string | null;
+}
+
+export interface GraphNode {
+  id: string;
+  kind: string;
+  name: string;
+  centre: boolean;
+  depth: number;
+  events?: number;
+  degree?: number;
+  first_seen?: string | null;
+  last_seen?: string | null;
+  hub?: boolean;
+  count?: number;
+  of?: string;
+  members?: string[];
+  people?: number;
+  open_incidents: number;
+  new_normals: number;
+}
+
+export interface GraphEdge {
+  rel: string; source: string; target: string; events: number; recent: boolean; people?: number | null;
+  active_days: number | null; first_seen: string | null; last_seen: string | null;
+}
+
+/** A thinned graph: the server caps the node count and says what it left out. */
+export interface Graph {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  centres: string[];
+  cap: number;
+  omitted: { nodes: number; nodes_by_kind: Record<string, number>; edges: number };
+  note: string | null;
+}
+
+export interface EntityPage {
+  kind: string; id: string; events: number; degree: number; first_seen: string | null; last_seen: string | null;
+  relationships: { rel: string; other_kind: string; total: number;
+    items: { other: string; events: number; active_days: number; first_seen: string; last_seen: string; recent: boolean }[] }[];
+  incidents: { incident_id: string; headline: string; concern_level: number; category: string }[];
+}
+
+export interface EntityHit { kind: string; id: string; events: number; degree: number }
+
 export interface RuleDraft {
   decision: string;
   rationale: string;

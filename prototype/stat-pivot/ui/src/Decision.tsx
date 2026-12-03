@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import { api } from './api';
 import { measureLabel, num } from './format';
-import type { Finding, RuleDraft } from './types';
+import { NewNormalForm } from './NewNormalForm';
+import type { Finding, NewNormalValue, RuleDraft } from './types';
 
 const NEEDS_RULE = new Set(['benign_expected']);
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -19,10 +20,12 @@ export function DecisionPanel({ sessionId, finding, options, onDecided }: {
   const [draft, setDraft] = useState<RuleDraft | null>(null);
   const [ceiling, setCeiling] = useState<string>('');
   const [weekdays, setWeekdays] = useState<number[]>([]);
+  const [hours, setHours] = useState<number[] | null>(null);
   const [expiresDays, setExpiresDays] = useState<number>(90);
   const [feed, setFeed] = useState<string>(finding.entity_dim === 'feed' ? finding.entity : '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [normal, setNormal] = useState<NewNormalValue | null>(null);
 
   const askDraft = async () => {
     setBusy(true);
@@ -34,6 +37,7 @@ export function DecisionPanel({ sessionId, finding, options, onDecided }: {
       setRationale(d.rationale);
       setCeiling(d.rule.ceiling !== null ? String(d.rule.ceiling) : '');
       setWeekdays(d.rule.weekdays ?? []);
+      setHours(d.rule.hours && d.rule.hours.length === 2 ? d.rule.hours : null);
       setExpiresDays(d.rule.expires_days ?? 90);
       if (d.rule.feed) setFeed(d.rule.feed);
     } catch (e) {
@@ -50,14 +54,16 @@ export function DecisionPanel({ sessionId, finding, options, onDecided }: {
     if (NEEDS_RULE.has(decision)) {
       Object.assign(rule, {
         action: finding.action !== '*' ? finding.action : null, measure: finding.measure, kind: finding.kind,
-        ceiling: ceiling ? Number(ceiling) : null, weekdays: weekdays.length ? weekdays : null,
+        ceiling: ceiling ? Number(ceiling) : null, weekdays: weekdays.length ? weekdays : null, hours,
       });
     }
     if (decision === 'data_quality') rule.feed = feed;
+    if (decision === 'benign_new_normal' && normal) Object.assign(rule, normal);
     try {
       const outcome = await api.decide(sessionId, decision, rationale, rule, draft);
       const what = outcome.artefact ? ` Created ${String(outcome.artefact.kind ?? outcome.artefact.label ?? 'record')}.` : '';
-      onDecided(`Decision recorded.${what} It takes effect on the next trawl.`);
+      const closed = outcome.closure ? ' The whole incident is closed.' : '';
+      onDecided(`Decision recorded.${what}${closed}`);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -85,7 +91,7 @@ export function DecisionPanel({ sessionId, finding, options, onDecided }: {
             Observed: {num(finding.value)}.</p>
           <div className="form-row">
             <label>Ceiling<input type="number" required value={ceiling} onChange={(e) => setCeiling(e.target.value)} /></label>
-            <span className="weekdays">Only on
+            <span className="weekdays">Only on{hours ? ` (${String(hours[0]).padStart(2, '0')}:00-${String(hours[1]).padStart(2, '0')}:59)` : ''}
               {WEEKDAYS.map((d, i) => (
                 <label key={d}><input type="checkbox" checked={weekdays.includes(i + 1)} onChange={(e) =>
                   setWeekdays(e.target.checked ? [...weekdays, i + 1] : weekdays.filter((w) => w !== i + 1))} />{d}</label>
@@ -93,6 +99,10 @@ export function DecisionPanel({ sessionId, finding, options, onDecided }: {
             </span>
           </div>
         </fieldset>
+      )}
+      {decision === 'benign_new_normal' && (
+        <NewNormalForm sessionId={sessionId} onChange={setNormal}
+          onAdvice={(text) => setRationale((current) => current || text)} />
       )}
       {decision === 'data_quality' && (
         <label>Feed<input value={feed} onChange={(e) => setFeed(e.target.value)} /></label>
@@ -107,7 +117,8 @@ export function DecisionPanel({ sessionId, finding, options, onDecided }: {
       </label>
       {draft && <p className="muted small">Drafted by the assistant. Review it: you are the one deciding.</p>}
       {error && <p className="error-text" role="alert">{error}</p>}
-      <button onClick={save} disabled={busy || !decision || !rationale.trim() || (NEEDS_RULE.has(decision) && !ceiling)}>
+      <button onClick={save} disabled={busy || !decision || !rationale.trim() || (NEEDS_RULE.has(decision) && !ceiling)
+        || (decision === 'benign_new_normal' && !normal)}>
         Record decision
       </button>
     </section>

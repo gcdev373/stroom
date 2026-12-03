@@ -64,3 +64,33 @@ nav.top .muted { color: #9aa6b4; }
 .mark-live input, .mark-live textarea { display: block; width: 100%; max-width: 36rem; }
 .new-systems-card ul { margin: 0.3rem 0 0; padding-left: 1.1rem; }
 .event-health table { margin-bottom: 0.4rem; }
+
+.new-normal .candidates { display: grid; gap: 0.35rem; margin: 0.5rem 0; }
+.new-normal .candidates label { display: flex; gap: 0.5rem; align-items: flex-start; padding: 0.4rem 0.6rem; border: 1px solid var(--line); border-radius: 5px; cursor: pointer; }
+.new-normal .candidates label.chosen { border-color: var(--accent); background: #f1f6fd; }
+.new-normal .advice { margin: 0.2rem 0; }
+.new-normal .question { margin: 0.4rem 0; padding: 0.45rem 0.7rem; background: #fff8e6; border-left: 3px solid var(--warn); }
+.new-normal .day { margin-right: 0.35rem; white-space: nowrap; }
+.closed-item { display: flex; gap: 0.8rem; justify-content: space-between; }
+.closed-item.reopened { opacity: 0.6; }
+.graph { width: 100%; height: auto; display: block; background: #fcfdfe; cursor: grab; touch-action: none; }
+.graph:active { cursor: grabbing; }
+.gnode { cursor: pointer; outline: none; }
+.gnode:focus circle, .gnode:focus rect { stroke: #111; stroke-width: 2.5; }
+.glabel { font-size: 10px; fill: #3a4452; pointer-events: none; paint-order: stroke; stroke: #fcfdfe; stroke-width: 3px; }
+.graph-layout { display: grid; grid-template-columns: 1fr; gap: 0.8rem; }
+.graph-layout:has(.graph-side) { grid-template-columns: 1fr 22rem; }
+.graph-box { padding: 0.3rem; }
+.graph-side { max-height: 36rem; overflow: auto; }
+.graph-controls { display: flex; gap: 1.2rem; align-items: center; flex-wrap: wrap; margin: 0.5rem 0; }
+.graph-controls label { display: flex; gap: 0.4rem; align-items: center; }
+.graph-controls label.block { display: flex; }
+.graph-search { position: relative; margin-left: auto; }
+.graph-search input { width: 18rem; }
+.graph-search ul { position: absolute; z-index: 5; right: 0; left: 0; margin: 0; padding: 0.2rem 0; list-style: none; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; }
+.graph-search li { padding: 0.15rem 0.6rem; }
+.legend { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: 0.4rem; }
+.legend i { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 50%; margin-right: 0.3rem; vertical-align: -1px; }
+.legend i.ring { background: transparent; border: 2px solid #d9534f; }
+.legend i.ring.green { border: 2px dashed #3a9a5a; }
+.legend i.line { width: 1.2rem; height: 0; border-radius: 0; border-top: 2px dashed #d9534f; }

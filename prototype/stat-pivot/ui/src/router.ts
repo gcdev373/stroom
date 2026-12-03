@@ -7,6 +7,10 @@
 //   #/incident/<id>/finding/<fid>    the same page, charting one finding of the incident (optionally /step/<i>)
 //   #/findings                       the raw findings list
 //   #/finding/<findingId>            a finding: resolves to its incident's page, focused on it
+//   #/graph                          the estate, as departments, applications, feeds and servers
+//   #/graph/incident/<id>            the neighbourhood of everything an incident is about
+//   #/graph/<kind>:<name>            the neighbourhood of one entity
+//   #/closed                         incidents closed by a decision, with what was recorded
 //   #/new-systems                    systems first seen recently, to review and declare live
 //   #/health                         source health
 //   #/rules                          known behaviours
@@ -19,6 +23,8 @@ export type Route =
   | { name: 'findings' }
   | { name: 'finding'; findingId: string; step: number | null }
   | { name: 'health' }
+  | { name: 'graph'; centre: string | null; incident: string | null }
+  | { name: 'closed' }
   | { name: 'new-systems' }
   | { name: 'rules' };
 
@@ -41,6 +47,11 @@ export function parse(hash: string): Route {
   if (parts[0] === 'finding' && parts[1]) return { name: 'finding', findingId: parts[1], step: validStep };
   if (parts[0] === 'findings') return { name: 'findings' };
   if (parts[0] === 'health') return { name: 'health' };
+  if (parts[0] === 'graph') {
+    if (parts[1] === 'incident' && parts[2]) return { name: 'graph', centre: null, incident: parts[2] };
+    return { name: 'graph', centre: parts[1] ?? null, incident: null };
+  }
+  if (parts[0] === 'closed') return { name: 'closed' };
   if (parts[0] === 'new-systems') return { name: 'new-systems' };
   if (parts[0] === 'rules') return { name: 'rules' };
   return { name: 'overview' };
@@ -62,6 +73,11 @@ export function href(route: Route): string {
       return '#/findings';
     case 'health':
       return '#/health';
+    case 'graph':
+      if (route.incident) return `#/graph/incident/${encodeURIComponent(route.incident)}`;
+      return route.centre ? `#/graph/${encodeURIComponent(route.centre)}` : '#/graph';
+    case 'closed':
+      return '#/closed';
     case 'new-systems':
       return '#/new-systems';
     case 'rules':

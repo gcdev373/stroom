@@ -18,7 +18,7 @@ from statpivot.config import AppConfig
 from statpivot.mock_engine import MockEngine
 from statpivot.ontology import EntityMap
 from statpivot.pivot import PivotError
-from statpivot.state import DECISIONS, StateError, StateStore
+from statpivot.state import CLOSING_DECISIONS, DECISIONS, StateError, StateStore, describe_artefact
 from statpivot.store import Store
 from statpivot.triage import LlmEngine, Tools, summarise_rows
 
@@ -49,6 +49,8 @@ class TriageService:
         self.entity_map = entity_map
         self.store = store or Store(config.data_dir, entity_map)
         self.state = state or StateStore(config.state_db)
+        self.store.closed_provider = self.state.closed_finding_ids
+        self.store.normals_provider = self.state.normals_by_node
         if engine is not None:
             self.engine = engine
         elif config.llm.enabled:
@@ -166,7 +168,69 @@ class TriageService:
         trail = [_compact(entry) for entry in session.trail]
         context = self.context_for(session.finding)
         draft = self._safe_engine(lambda: self.engine.draft_rule(context, trail, decision))
+        self._default_working_hours(session.finding, draft)
         return {"draft": draft, "engine": self.engine.name}
+
+    def _default_working_hours(self, finding: dict[str, Any], draft: dict[str, Any]) -> None:
+        """Benign behaviour that people initiate is expected in working hours by default.
+
+        So the same thing at 03:00 or on a Sunday still alerts. Left alone when the analyst or the model already chose
+        a window, and never applied to an off-hours finding (it would cover nothing) or to a server, feed or system.
+        """
+        rule = draft.get("rule")
+        if not rule or draft.get("decision") != "benign_expected" or rule.get("weekdays") or rule.get("hours"):
+            return
+        if finding["entity_dim"] not in ("user", "host", "address") or finding["kind"] == "off_hours":
+            return
+        working = self.entity_map.working_hours
+        rule["weekdays"] = list(working["weekdays"])
+        rule["hours"] = list(working["hours"]) if finding["grain"] == "hour" else None
+
+    def new_normal_options(self, session_id: str) -> dict[str, Any]:
+        """What the finding's behaviour could be the new normal *of*, with advice on which, defaults and a preview.
+
+        The candidates are computed from the events; the engine only chooses among them (and can ask the analyst a
+        question). Nothing is saved here.
+        """
+        from statpivot.newnormal import candidates, preview
+
+        session = self.session_or_404(session_id)
+        finding = session.finding
+        with self.store.cursor() as con:
+            options = candidates(con, finding, self.entity_map.working_hours)
+            context = {"finding": {k: finding[k] for k in ("kind", "entity_dim", "entity", "action", "measure",
+                                                             "bucket", "value", "expected")},
+                       "working_hours": self.entity_map.working_hours}
+            advice = self._safe_advice(context, options)
+            chosen = options[advice["choice"]] if 0 <= advice["choice"] < len(options) else None
+            window = chosen["windows"][advice["window"]] if chosen else None
+            check = (preview(con, chosen["scope"], window["weekdays"], window["hours"], window["level"],
+                             datetime.fromisoformat(finding["bucket"])) if chosen else None)
+        return {"candidates": options, "advice": advice, "preview": check, "engine": self.engine.name,
+                "working_hours": self.entity_map.working_hours, "margin": 0.2}
+
+    def new_normal_preview(self, session_id: str, scope: list[dict[str, str]], weekdays: list[int] | None,
+                           hours: list[int] | None, level: float) -> dict[str, Any]:
+        """The preview for a scope and window the analyst has edited."""
+        from statpivot.newnormal import preview
+        from statpivot.scopes import ScopeError, clean_scope
+
+        session = self.session_or_404(session_id)
+        try:
+            items = clean_scope(scope)
+        except ScopeError as exc:
+            raise StateError(str(exc)) from exc
+        with self.store.cursor() as con:
+            return preview(con, items, weekdays, hours, level, datetime.fromisoformat(session.finding["bucket"]))
+
+    def _safe_advice(self, context: dict[str, Any], options: list[dict[str, Any]]) -> dict[str, Any]:
+        """The engine's advice, or the rule-based advice if the model is unavailable: the form must always work."""
+        from statpivot.scopeadvice import rule_based_advice
+
+        try:
+            return self.engine.advise_scope(context, options)
+        except Exception:  # noqa: BLE001 - never block a decision on the model
+            return rule_based_advice(options)
 
     def decide(self, session_id: str, decision: str, rationale: str, rule: dict[str, Any] | None,
                ai_draft: dict[str, Any] | None) -> dict[str, Any]:
@@ -183,8 +247,22 @@ class TriageService:
         evidence = [entry.get("step_id") for entry in session.trail if entry["type"] == "step"]
         outcome = self.state.record_decision(session.finding, decision, rationale, session.user,
                                              session.session_id, evidence, ai_draft, rule)
+        outcome["closure"] = self._close_if_final(session, decision, rationale, outcome)
         self._append(session, {"type": "decision", **outcome, "rationale": rationale, "user": session.user})
         return outcome
+
+    def _close_if_final(self, session: Session, decision: str, rationale: str,
+                        outcome: dict[str, Any]) -> dict[str, Any] | None:
+        """A benign outcome closes the whole incident the finding belongs to, at once and visibly."""
+        if decision not in CLOSING_DECISIONS:
+            return None
+        incident_id = self.store.incident_id_for_finding(session.finding["finding_id"])
+        incident = self.store.get_incident(incident_id) if incident_id else None
+        finding_ids = incident["finding_ids"] if incident else [session.finding["finding_id"]]
+        artefact = outcome.get("artefact") or {}
+        summary = describe_artefact(artefact)
+        return self.state.close_incident(incident_id or "", finding_ids, outcome["decision_id"],
+                                         artefact.get("rule_id"), decision, session.user, rationale, summary)
 
     def mark_live(self, system: str, user: str, rationale: str, start: str | None,
                   expected_actions: list[str] | None) -> dict[str, Any]:
@@ -211,7 +289,8 @@ class TriageService:
         known, exclusions = self.state.trawl_inputs()
         result = Trawler(self.entity_map, exclusions=exclusions_from_rules(exclusions),
                          system_live=self.state.live_systems()).run(
-            self.config.data_dir / "events.parquet", self.config.data_dir, rules=known)
+            self.config.data_dir / "events.parquet", self.config.data_dir, rules=known,
+            new_normals=self.state.new_normal_rules())
         self.store.reload()
         return result.report
 

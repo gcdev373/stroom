@@ -218,6 +218,45 @@ from then on a missing or new event type becomes a Data source health incident. 
 event types it should send. Like every rule it applies at the next re-trawl (**Re-trawl now**); revoking it returns
 the system to the New systems list.
 
+### Declaring a "new normal", closing the incident, and the entity graph
+
+**What a new normal is about.** "Host" is ambiguous (a person's own machine, the server that logged the event, a host
+that was reached), so the system works it out from the events rather than from the finding's entity. For an incident
+it lists every scope that explains at least 60% of the activity (`statpivot/newnormal.py`): the user, the user's
+machine, *this user on this machine*, the department, the server, the application. Each has its share, how many other
+users share it, and a plain explanation ("only one person in the department did this, so a department rule would be
+broader than the evidence supports"). The assistant (`statpivot/scopeadvice.py`) may only choose among these
+candidates, ask the analyst a question when the evidence cannot settle it (a rota or a one-off? the person or the
+machine?) and draft the rationale; anything else it returns is discarded for the rule-based advice, so it cannot
+invent a scope. The mock engine gives the same advice without a model.
+
+**Defaults.** The declared level is the busiest day observed plus 20%, in events per day; it is required, so a new
+normal is never an open-ended blind spot and anything above it still alerts (`rule_exceeded`). The window is *working
+hours* (`working_hours` in the curation file, weekdays 08:00-17:59) for behaviour that people initiate and that
+happened in working hours; if it happened outside them the observed hours are proposed and the analyst is asked about
+it; servers and applications default to any time. Benign "known behaviour" rules drafted for a user get the same
+default. A preview shows what the rule would have covered over the previous four weeks, and on how many days it
+would have been exceeded.
+
+**Closing.** A benign decision closes the *whole incident* at once. The closure is held against the incident's
+findings (an incident id is a hash of its members and changes when a re-trawl groups them differently), and records
+who, why and exactly what was declared. It stops holding if the rule is revoked or expires, or if a finding exceeds the
+declared level. Browse them under **Closed**. A new normal no longer wipes the entity's baseline (the old
+`baseline_reset`, still supported for existing rules, did, which blinded the entity for weeks); it is a scoped rule the
+trawler applies from the sparse contributions, so "this user on this machine" needs no dense series.
+
+**Graph.** `statpivot/relations.py` builds `relationships` and `entities` from the contributions: people to the
+applications they use, their machines, their department, applications to servers and feeds, machines to machines,
+and logons from a machine to an account, each with events, days active and first/last seen. A new connection (first
+seen in the evaluation window) is drawn dashed red: a first-ever logon from a machine stands out. A whole-estate graph
+of 2,400 users would be unreadable, so `statpivot/graph.py` never returns one: the **estate** view is departments,
+applications, feeds, servers and sites (about 40 nodes); a **neighbourhood** grows by relevance (an edge is kept only if
+it is among its end's strongest, a large share of its activity, or new), a *hub* is shown but not expanded through, the
+kinds are interleaved so the few important neighbours are not crowded out by thousands of users, many similar leaves
+fold into "2,261 users", and the total is capped at 60 (150 at most). What was left out is reported. Open from an
+incident ("See who and what is connected"), from a search, or by clicking a node. Findings still say `host` and
+`address`; the graph maps them onto its own kinds (`FINDING_KIND`) rather than renaming them.
+
 ## Loading the same data into Stroom
 
 `python -m statpivot export-events --out events.jsonl` writes one event-logging JSON `Event` per line, in the shape

@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import threading
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -19,7 +21,8 @@ from statpivot.ontology import EntityMap
 from statpivot.pivot import CompiledPivot, PivotSpec, canonical_dimension, compile_pivot
 
 TABLES = ["events", "stats", "findings", "source_health", "peer_groups", "new_values", "incidents",
-          "finding_incident", "new_systems"]
+          "finding_incident", "new_systems", "contrib", "relationships",
+          "entities"]
 MAX_ROWS = 4000
 
 
@@ -45,6 +48,10 @@ class Store:
         self.entity_map = entity_map
         self._lock = threading.Lock()
         self._con: duckdb.DuckDBPyConnection | None = None
+        # Findings closed by an analyst's decision (set by the service from the state store). A closure stops
+        # holding when its finding exceeds the declared level, so a bigger event still shows.
+        self.closed_provider: Callable[[], set[str]] = lambda: set()
+        self.normals_provider: Callable[[], dict[str, int]] = lambda: {}
         self.reload()
 
     def reload(self) -> None:
@@ -56,6 +63,9 @@ class Store:
         for name in TABLES:
             path = str(self.data_dir / f"{name}.parquet").replace("'", "''")
             con.execute(f"CREATE TABLE {name} AS SELECT * FROM read_parquet('{path}')")
+        from statpivot.graph import prepare as prepare_graph
+
+        prepare_graph(con)
         # Everything needed is now in memory: refuse any further file or network access from SQL.
         con.execute("SET enable_external_access = false")
         # A version that changes whenever the trawl output does, so caches keyed on it go stale after a re-trawl.
@@ -65,6 +75,16 @@ class Store:
             old, self._con = self._con, con
         if old is not None:
             old.close()
+
+    @contextmanager
+    def cursor(self) -> Iterator[duckdb.DuckDBPyConnection]:
+        """A read-only cursor over the loaded tables, for analysis code that needs more than ``query``."""
+        with self._lock:
+            cursor = self._con.cursor()
+        try:
+            yield cursor
+        finally:
+            cursor.close()
 
     def query(self, sql: str, params: list[Any] | None = None) -> list[dict[str, Any]]:
         """Run internally generated SQL on a fresh cursor."""
@@ -84,14 +104,29 @@ class Store:
     def list_findings(self, include_suppressed: bool = False, limit: int = 100) -> list[dict[str, Any]]:
         """Ranked findings; suppressed ones only on request."""
         where = "" if include_suppressed else "WHERE status <> 'suppressed'"
-        return self.query(f"SELECT * FROM findings {where} ORDER BY rank LIMIT ?", [limit])
+        rows = self.query(f"SELECT * FROM findings {where} ORDER BY rank LIMIT ?", [limit])
+        if include_suppressed:
+            return rows
+        closed = self.closed_ids()
+        return [row for row in rows if row["finding_id"] not in closed or row["status"] == "rule_exceeded"]
 
     # ------------------------------------------------------------------ incidents
 
-    @staticmethod
-    def _incident(row: dict[str, Any]) -> dict[str, Any]:
+    def closed_ids(self) -> set[str]:
+        """Findings an analyst has closed that are still closed: a finding that has since exceeded its declared
+        level (``rule_exceeded``) is not."""
+        closed = self.closed_provider()
+        if not closed:
+            return set()
+        exceeded = {row["finding_id"] for row in self.query("SELECT finding_id FROM findings WHERE status = 'rule_exceeded'")}
+        return closed - exceeded
+
+    def _incident(self, row: dict[str, Any]) -> dict[str, Any]:
         doc = json.loads(row["doc"])
-        return {**doc, "status": row["status"], "rank": row["rank"]}
+        status = row["status"]
+        if status != "suppressed" and doc["finding_ids"] and set(doc["finding_ids"]) <= self.closed_ids():
+            status = "closed"                      # the whole incident was closed by a decision
+        return {**doc, "status": status, "rank": row["rank"]}
 
     def list_incidents(self, category: str | None = None, include_suppressed: bool = False,
                        limit: int = 200) -> list[dict[str, Any]]:
@@ -105,7 +140,13 @@ class Store:
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         rows = self.query(f"SELECT * FROM incidents {where} ORDER BY concern_score DESC, incident_id LIMIT ?",
                           params + [limit])
-        return [self._incident(row) for row in rows]
+        incidents = [self._incident(row) for row in rows]
+        return incidents if include_suppressed else [i for i in incidents if i["status"] == "open"]
+
+    def closed_incidents(self) -> list[dict[str, Any]]:
+        """Incidents closed by a decision, newest concern first."""
+        rows = self.query("SELECT * FROM incidents ORDER BY concern_score DESC, incident_id")
+        return [i for i in (self._incident(row) for row in rows) if i["status"] == "closed"]
 
     def get_incident(self, incident_id: str) -> dict[str, Any] | None:
         """One incident by id."""
@@ -133,6 +174,66 @@ class Store:
                 "new_systems": [{"system": s["system"], "first_seen": s["first_seen"], "events": s["events"],
                                  "actions": [a["action"] for a in s["actions"]], "status": s["status"]}
                                 for s in self.new_systems() if s["status"] == "new"]}
+
+    def graph(self, centres: list[str], depth: int, cap: int, days: int | None, rels: list[str] | None) -> dict[str, Any]:
+        """The thinned neighbourhood of some centres, with badges for open incidents and recorded new normals."""
+        from statpivot import graph as g
+
+        with self.cursor() as con:
+            result = g.neighbourhood(con, centres, depth=depth, cap=cap, window_days=days, rels=rels)
+        return self._badged(result)
+
+    def estate(self) -> dict[str, Any]:
+        """The coarse whole-estate graph."""
+        from statpivot import graph as g
+
+        with self.cursor() as con:
+            return self._badged(g.estate(con))
+
+    def _badged(self, result: dict[str, Any]) -> dict[str, Any]:
+        from statpivot import graph as g
+
+        open_by: dict[str, int] = {}
+        for incident in self.list_incidents(limit=500):
+            for nid in g.incident_centres(incident):
+                open_by[nid] = open_by.get(nid, 0) + 1
+        g.badges(result["nodes"], open_by, self.normals_provider())
+        return result
+
+    def entities(self, query: str, kind: str | None, limit: int = 20) -> list[dict[str, Any]]:
+        """Entities whose name contains ``query``, busiest first."""
+        clauses, params = ["lower(id) LIKE ?"], [f"%{query.lower()}%"]
+        if kind:
+            clauses.append("kind = ?")
+            params.append(kind)
+        return self.query(f"SELECT kind, id, events, degree, first_seen, last_seen FROM entities WHERE "
+                          f"{' AND '.join(clauses)} ORDER BY events DESC, id LIMIT ?", params + [min(limit, 50)])
+
+    def entity(self, kind: str, name: str) -> dict[str, Any] | None:
+        """One entity with its relationships grouped by type (the strongest 25 of each) and its open incidents."""
+        row = self.query("SELECT * FROM entities WHERE kind = ? AND id = ?", [kind, name])
+        if not row:
+            return None
+        rels = self.query("""
+            SELECT rel, CASE WHEN a_kind = ? AND a = ? THEN b_kind ELSE a_kind END other_kind,
+                   CASE WHEN a_kind = ? AND a = ? THEN b ELSE a END other, events, active_days, first_seen,
+                   last_seen, recent
+            FROM relationships WHERE (a_kind = ? AND a = ?) OR (b_kind = ? AND b = ?)
+            ORDER BY events DESC""", [kind, name] * 4)
+        grouped: dict[str, dict[str, Any]] = {}
+        for r in rels:
+            slot = grouped.setdefault(f"{r['rel']}:{r['other_kind']}",
+                                      {"rel": r["rel"], "other_kind": r["other_kind"], "total": 0, "items": []})
+            slot["total"] += 1
+            if len(slot["items"]) < 25:
+                slot["items"].append({k: r[k] for k in ("other", "events", "active_days", "first_seen", "last_seen",
+                                                        "recent")})
+        from statpivot.graph import incident_centres
+
+        node = f"{kind}:{name}"
+        incidents = [{k: i[k] for k in ("incident_id", "headline", "concern_level", "category")}
+                     for i in self.list_incidents(limit=500) if node in incident_centres(i)]
+        return {**row[0], "relationships": list(grouped.values()), "incidents": incidents}
 
     def new_systems(self) -> list[dict[str, Any]]:
         """Systems first seen recently, newest first, each with its profile."""

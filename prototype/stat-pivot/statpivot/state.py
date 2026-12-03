@@ -23,6 +23,8 @@ DECISIONS = {
     "escalate": "Escalate / of interest (watch the entity)",
     "unsure": "Not sure (keep open)",
 }
+# Outcomes that end the matter: the whole incident is closed when one is recorded.
+CLOSING_DECISIONS = ("benign_expected", "benign_one_off", "benign_new_normal")
 MAX_RULE_DAYS = 365
 DEFAULT_RULE_DAYS = 90
 
@@ -37,10 +39,28 @@ CREATE TABLE IF NOT EXISTS rules (
 CREATE TABLE IF NOT EXISTS annotations (
   annotation_id TEXT PRIMARY KEY, entity_dim TEXT NOT NULL, entity TEXT NOT NULL, label TEXT NOT NULL,
   note TEXT, user TEXT NOT NULL, created TEXT NOT NULL, finding_id TEXT);
+CREATE TABLE IF NOT EXISTS closures (
+  closure_id TEXT PRIMARY KEY, incident_id TEXT NOT NULL, finding_ids TEXT NOT NULL, decision_id TEXT,
+  rule_id TEXT, decision TEXT NOT NULL, user TEXT NOT NULL, created TEXT NOT NULL, rationale TEXT, summary TEXT);
 CREATE TABLE IF NOT EXISTS sessions (
   session_id TEXT PRIMARY KEY, finding_id TEXT NOT NULL, user TEXT NOT NULL, created TEXT NOT NULL,
   updated TEXT NOT NULL, trail TEXT NOT NULL);
 """
+
+
+def describe_artefact(artefact: dict[str, Any]) -> str:
+    """One line saying what a decision recorded: used in the Closed view and the audit trail."""
+    body = artefact.get("body") or {}
+    if artefact.get("kind") == "new_normal":
+        from statpivot.scopes import scope_label
+
+        when = ""
+        if body.get("weekdays") or body.get("hours"):
+            days = "".join("MTWTFSS"[d - 1] for d in body.get("weekdays") or [])
+            hours = f" {body['hours'][0]:02d}:00-{body['hours'][1]:02d}:59" if body.get("hours") else ""
+            when = f", {days or 'every day'}{hours}"
+        return f"New normal for {scope_label(body['scope'])}: up to {body['level']:g} events a day{when}"
+    return str(artefact.get("kind") or "recorded")
 
 
 class StateError(ValueError):
@@ -88,10 +108,13 @@ class StateStore:
         Validity is measured on the *data* timeline (bucket times), anchored at the finding the rule came from,
         so it behaves the same for replayed or synthetic data as for live data.
         """
-        if kind not in ("known_behaviour", "baseline_exclusion", "baseline_reset", "watch", "system_live"):
+        if kind not in ("known_behaviour", "baseline_exclusion", "baseline_reset", "watch", "system_live",
+                    "new_normal"):
             raise StateError(f"Unknown rule kind '{kind}'")
         if kind == "system_live":
             return self._validate_system_live(body)
+        if kind == "new_normal":
+            return self._validate_new_normal(body, anchor)
         for key in ("entity_dim", "entity"):
             if not str(body.get(key) or "").strip():
                 raise StateError(f"A rule needs a scope: '{key}' is required")
@@ -130,6 +153,50 @@ class StateStore:
             raise StateError("expires must be after valid_from")
         if expires - valid_from > timedelta(days=MAX_RULE_DAYS):
             raise StateError(f"Rules may last at most {MAX_RULE_DAYS} days; they must be reviewed")
+        return clean
+
+    @staticmethod
+    def _validate_new_normal(body: dict[str, Any], anchor: datetime) -> dict[str, Any]:
+        """A declared new normal: what it is about (a scope of one or two things), the level, when it applies.
+
+        The level is required: it is what keeps this from being a blind spot, since activity above it still alerts.
+        """
+        from statpivot.scopes import ScopeError, clean_scope, primary_entity
+
+        try:
+            scope = clean_scope(body.get("scope"))
+        except ScopeError as exc:
+            raise StateError(str(exc)) from exc
+        try:
+            level = float(body.get("level"))
+        except (TypeError, ValueError) as exc:
+            raise StateError("A new normal needs a level: the most per day that is still normal") from exc
+        if level <= 0:
+            raise StateError("The level must be positive")
+        entity_dim, entity = primary_entity(scope)
+        clean: dict[str, Any] = {"scope": scope, "entity_dim": entity_dim, "entity": entity, "level": level}
+        for key in ("action", "measure", "kind"):
+            if body.get(key) not in (None, "", "*"):
+                clean[key] = body[key]
+        if body.get("weekdays"):
+            days = sorted({int(day) for day in body["weekdays"]})
+            if not all(1 <= day <= 7 for day in days):
+                raise StateError("weekdays are ISO numbers 1 (Monday) to 7 (Sunday)")
+            clean["weekdays"] = days
+        if body.get("hours"):
+            lo, hi = (int(value) for value in body["hours"])
+            if not 0 <= lo <= hi <= 23:
+                raise StateError("hours must be [from, to] within 0-23")
+            clean["hours"] = [lo, hi]
+        default_from = anchor.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=1)
+        clean["valid_from"] = _iso(body.get("valid_from") or default_from.isoformat(), "valid_from")
+        valid_from = datetime.fromisoformat(clean["valid_from"])
+        clean["expires"] = _iso(body.get("expires") or (valid_from + timedelta(days=DEFAULT_RULE_DAYS)).isoformat(),
+                                "expires")
+        if datetime.fromisoformat(clean["expires"]) - valid_from > timedelta(days=MAX_RULE_DAYS):
+            raise StateError(f"A new normal may last at most {MAX_RULE_DAYS} days; it must be reviewed")
+        if datetime.fromisoformat(clean["expires"]) <= valid_from:
+            raise StateError("expires must be after valid_from")
         return clean
 
     @staticmethod
@@ -208,6 +275,24 @@ class StateStore:
     def _rule(row: dict[str, Any]) -> dict[str, Any]:
         return {**row, "body": json.loads(row["body"])}
 
+    def normals_by_node(self) -> dict[str, int]:
+        """How many active new normals each graph node (``kind:name``) is a part of."""
+        kinds = {"user_id": "user", "client_ip": "machine", "src_host": "machine", "src_ip": "machine",
+                 "department": "department", "device": "server", "system": "system", "feed": "feed"}
+        out: dict[str, int] = {}
+        for rule in self.list_rules():
+            if rule["kind"] != "new_normal":
+                continue
+            for item in rule["body"]["scope"]:
+                node = f"{kinds[item['column']]}:{item['value']}"
+                out[node] = out.get(node, 0) + 1
+        return out
+
+    def new_normal_rules(self) -> list[dict[str, Any]]:
+        """Active new-normal rules in the shape the trawler takes."""
+        return [{"rule_id": rule["rule_id"], **rule["body"]} for rule in self.list_rules()
+                if rule["kind"] == "new_normal"]
+
     def trawl_inputs(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         """Active rules in the shapes the trawler takes: (known-behaviour rules, baseline exclusions)."""
         known, exclusions = [], []
@@ -247,8 +332,12 @@ class StateStore:
             artefact = self.add_rule("baseline_exclusion", {**default, **overrides}, user, anchor,
                                      finding["finding_id"], decision_id, rationale)
         elif decision == "benign_new_normal":
-            artefact = self.add_rule("baseline_reset", {**scope, "start": anchor.isoformat(), **overrides}, user,
-                                     anchor, finding["finding_id"], decision_id, rationale)
+            if not overrides.get("scope"):
+                raise StateError("Say what the new normal is about (the user, their machine, both, the department...)")
+            artefact = self.add_rule("new_normal", {"action": None if finding["action"] == "*" else finding["action"],
+                                                    "measure": finding["measure"], "kind": finding["kind"],
+                                                    **overrides}, user, anchor, finding["finding_id"],
+                                     decision_id, rationale)
         elif decision == "escalate":
             artefact = self.annotate(scope["entity_dim"], scope["entity"], "watch", rationale, user,
                                      finding["finding_id"])
@@ -270,6 +359,34 @@ class StateStore:
         self._write("INSERT INTO annotations VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (annotation_id, entity_dim, entity, label, note, user, _now(), finding_id))
         return {"annotation_id": annotation_id, "entity_dim": entity_dim, "entity": entity, "label": label}
+
+    # ------------------------------------------------------------------ closures
+
+    def close_incident(self, incident_id: str, finding_ids: list[str], decision_id: str, rule_id: str | None,
+                       decision: str, user: str, rationale: str, summary: str) -> dict[str, Any]:
+        """Record that a decision closed a whole incident.
+
+        The closure is kept against the *findings*, because an incident id is a hash of its members and changes when
+        a re-trawl groups them differently.
+        """
+        closure_id = "c-" + uuid.uuid4().hex[:10]
+        self._write("INSERT INTO closures VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (closure_id, incident_id, json.dumps(sorted(finding_ids)), decision_id, rule_id, decision, user,
+                     _now(), rationale, summary))
+        return {"closure_id": closure_id, "incident_id": incident_id, "finding_ids": sorted(finding_ids)}
+
+    def closures(self) -> list[dict[str, Any]]:
+        """Every closure with whether it still holds: one that rests on a rule stops holding when it is revoked."""
+        active = {rule["rule_id"] for rule in self.list_rules()}
+        out = []
+        for row in self._rows("SELECT * FROM closures ORDER BY created DESC"):
+            out.append({**row, "finding_ids": json.loads(row["finding_ids"]),
+                        "active": row["rule_id"] is None or row["rule_id"] in active})
+        return out
+
+    def closed_finding_ids(self) -> set[str]:
+        """Findings that are closed right now."""
+        return {fid for closure in self.closures() if closure["active"] for fid in closure["finding_ids"]}
 
     def decisions_for(self, finding_id: str | None = None) -> list[dict[str, Any]]:
         """Decisions, optionally for one finding."""

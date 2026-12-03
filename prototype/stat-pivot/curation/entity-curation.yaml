@@ -165,6 +165,12 @@ categories:
     title: Data source health
     description: We cannot fully see - feeds silent, late or low, or their shape changed.
 
+# What counts as working time. It is the default window when an analyst declares user-initiated behaviour benign
+# (a user, a user's machine or a department): activity outside it still alerts. ISO weekdays; hours are inclusive.
+working_hours:
+  weekdays: [1, 2, 3, 4, 5]
+  hours: [8, 17]          # 08:00-17:59
+
 # How much each entity matters (0-1). Feeds into the concern score; unlisted entities use `default`.
 criticality:
   default: 0.5

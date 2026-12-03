@@ -39,7 +39,7 @@ def build_contributions(con: duckdb.DuckDBPyConnection, entity_map: EntityMap) -
         SELECT {col['feed']} AS feed, {col['system']} AS system, {col['device']} AS device,
                action, coalesce({col['event_type']}, '') AS type_id, {col['user']} AS user_id, {col['user_department']} AS department,
                coalesce({col['object']}, '') AS object, date_trunc('hour', event_time) AS hour,
-               coalesce(src_host, '') AS src_host, coalesce(dest_host, '') AS dest_host,
+               coalesce({col['client_ip']}, '') AS client_ip, coalesce(src_host, '') AS src_host, coalesce(dest_host, '') AS dest_host,
                coalesce(src_ip, '') AS src_ip, coalesce(command, '') AS command, count(*) AS events
         FROM events GROUP BY ALL""")
     rows = con.execute("SELECT count(*) FROM contrib").fetchone()[0]

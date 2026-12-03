@@ -1,0 +1,60 @@
+// The side panel of the graph page: what the selected node is, its strongest relationships, its incidents, and
+// the ways on (centre the graph on it, open its page of relationships, set a new normal from an incident).
+import { useEffect, useState } from 'react';
+import { api } from './api';
+import { when } from './format';
+import { KIND_NAME, REL_NAME } from './graphKinds';
+import type { EntityPage, GraphNode } from './types';
+
+export function GraphSide({ node, onCentre }: { node: GraphNode; onCentre: (id: string) => void }) {
+  const [page, setPage] = useState<EntityPage | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const plain = node.kind !== 'group';
+  useEffect(() => {
+    setPage(null);
+    setError(null);
+    if (plain) api.entity(node.kind, node.name).then(setPage).catch((e) => setError((e as Error).message));
+  }, [node.id, plain, node.kind, node.name]);
+
+  return (
+    <aside className="panel graph-side" aria-live="polite">
+      <h2>{node.name}</h2>
+      <p className="muted small">{KIND_NAME[node.kind] ?? node.kind}
+        {node.hub ? ' · a hub: connected to many, so not expanded through' : ''}</p>
+      {node.kind === 'group' && (
+        <>
+          <p>{node.count?.toLocaleString()} {node.of}s, folded into one node because there are too many to draw.
+            Examples: {node.members?.slice(0, 6).map((m) => m.split(':')[1]).join(', ')}…</p>
+          <p className="muted small">Centre the graph on one of them to see it in detail.</p>
+        </>
+      )}
+      {plain && (
+        <>
+          {node.events !== undefined && <p className="small">{node.events.toLocaleString()} events
+            {node.first_seen ? ` · first seen ${when(node.first_seen)}` : ''}</p>}
+          <p><button onClick={() => onCentre(node.id)}>Centre on this</button></p>
+          {node.open_incidents > 0 && <p><span className="badge degraded">{node.open_incidents} open incident{node.open_incidents === 1 ? '' : 's'}</span></p>}
+          {node.new_normals > 0 && <p><span className="badge source">{node.new_normals} new normal{node.new_normals === 1 ? '' : 's'} recorded</span></p>}
+          {error && <p className="error-text" role="alert">{error}</p>}
+          {page?.incidents.map((i) => (
+            <p key={i.incident_id} className="small"><a href={`#/incident/${i.incident_id}`}>{i.headline}</a></p>
+          ))}
+          {page?.relationships.map((r) => (
+            <details key={`${r.rel}-${r.other_kind}`}>
+              <summary>{REL_NAME[r.rel] ?? r.rel} {KIND_NAME[r.other_kind]?.toLowerCase()}s ({r.total.toLocaleString()})</summary>
+              <ul className="small">
+                {r.items.slice(0, 12).map((it) => (
+                  <li key={it.other}>
+                    <a href={`#/graph/${encodeURIComponent(`${r.other_kind}:${it.other}`)}`}>{it.other}</a>{' '}
+                    <span className="muted">{it.events.toLocaleString()} events, {it.active_days} day{it.active_days === 1 ? '' : 's'}</span>
+                    {it.recent && <span className="badge late">new</span>}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ))}
+        </>
+      )}
+    </aside>
+  );
+}

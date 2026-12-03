@@ -29,6 +29,11 @@ export function SourceHealth() {
   );
 }
 
+function scopeText(rule: Rule): string {
+  const scope = (rule.body.scope as { column: string; value: string }[] | undefined) ?? [];
+  return scope.map((s) => `${s.column.replace('_', ' ')} ${s.value}`).join(' on ');
+}
+
 export function Rules() {
   const [rules, setRules] = useState<Rule[] | null>(null);
   const [showRevoked, setShowRevoked] = useState(false);
@@ -65,7 +70,9 @@ export function Rules() {
               <td>{String(r.body.entity_dim)}={String(r.body.entity)}{r.body.action ? ` · ${String(r.body.action)}` : ''}
                 {r.body.measure ? ` · ${String(r.body.measure)}` : ''}</td>
               <td>{r.body.ceiling !== undefined ? num(Number(r.body.ceiling)) : '-'}</td>
-              <td>{r.kind === 'system_live'
+              <td>{r.kind === 'new_normal'
+                ? `${scopeText(r)} · up to ${num(Number(r.body.level))}/day${r.body.hours ? ` · ${String((r.body.hours as number[])[0]).padStart(2, '0')}:00-${String((r.body.hours as number[])[1]).padStart(2, '0')}:59` : ''}${Array.isArray(r.body.weekdays) ? ` · ${(r.body.weekdays as number[]).map((d) => 'MTWTFSS'[d - 1]).join('')}` : ''} · until ${when(String(r.body.expires))}`
+                : r.kind === 'system_live'
                 ? `live from ${when(String(r.body.start))}${Array.isArray(r.body.expected_actions) ? ` · sends ${(r.body.expected_actions as string[]).join(', ')}` : ''}`
                 : `${when(String(r.body.valid_from))} → ${when(String(r.body.expires))}`}</td>
               <td>{r.user}</td>

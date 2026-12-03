@@ -1,5 +1,5 @@
 // Thin client for the backend API. The analyst's name is sent with every request (prototype identity).
-import type { AssessmentStatus, Finding, HealthPeriod, Incident, IncidentView, NewSystem, Ontology, Overview, PivotSpec, Rule, RuleDraft, SessionView, StepEntry } from './types';
+import type { AssessmentStatus, Finding, HealthPeriod, ClosedIncident, EntityHit, EntityPage, Graph, Incident, IncidentView, NewNormalOptions, NewSystem, Ontology, Overview, PivotSpec, Rule, RuleDraft, SessionView, StepEntry } from './types';
 
 const USER_KEY = 'statpivot.user';
 
@@ -59,10 +59,32 @@ export const api = {
   draft: (sessionId: string, decision: string | null) =>
     call<{ draft: RuleDraft; engine: string }>('POST', `/api/sessions/${encodeURIComponent(sessionId)}/draft`, { decision }),
   decide: (sessionId: string, decision: string, rationale: string, rule: Record<string, unknown>, aiDraft: RuleDraft | null) =>
-    call<{ decision_id: string; artefact: Record<string, unknown> | null }>('POST',
+    call<{ decision_id: string; artefact: Record<string, unknown> | null; closure?: { incident_id: string } | null }>('POST',
       `/api/sessions/${encodeURIComponent(sessionId)}/decision`, { decision, rationale, rule, ai_draft: aiDraft }),
   rules: (includeRevoked: boolean) => call<Rule[]>('GET', `/api/rules?include_revoked=${includeRevoked}`),
   revoke: (ruleId: string, reason: string) => call<Rule>('POST', `/api/rules/${encodeURIComponent(ruleId)}/revoke`, { reason }),
+  newNormal: (sessionId: string) =>
+    call<NewNormalOptions>('GET', `/api/sessions/${encodeURIComponent(sessionId)}/new-normal`),
+  newNormalPreview: (sessionId: string, scope: { column: string; value: string }[], weekdays: number[] | null,
+    hours: number[] | null, level: number) =>
+    call<NonNullable<NewNormalOptions['preview']>>('POST', `/api/sessions/${encodeURIComponent(sessionId)}/new-normal/preview`,
+      { scope, weekdays, hours, level }),
+  graph: (centres: string[], incident: string | null, depth: number, cap: number, days: number | null, rels: string[]) => {
+    const q = new URLSearchParams();
+    centres.forEach((c) => q.append('centre', c));
+    if (incident) q.set('incident', incident);
+    q.set('depth', String(depth));
+    q.set('cap', String(cap));
+    if (days) q.set('days', String(days));
+    rels.forEach((r) => q.append('rels', r));
+    return call<Graph>('GET', `/api/graph?${q.toString()}`);
+  },
+  estate: () => call<Graph>('GET', '/api/graph/estate'),
+  entities: (q: string, kind: string | null) =>
+    call<EntityHit[]>('GET', `/api/entities?q=${encodeURIComponent(q)}${kind ? `&kind=${encodeURIComponent(kind)}` : ''}`),
+  entity: (kind: string, name: string) =>
+    call<EntityPage>('GET', `/api/entities/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`),
+  closed: () => call<ClosedIncident[]>('GET', '/api/closed'),
   newSystems: () => call<NewSystem[]>('GET', '/api/new-systems'),
   markLive: (system: string, rationale: string, start: string | null, expectedActions: string[]) =>
     call<Rule>('POST', `/api/new-systems/${encodeURIComponent(system)}/live`,

@@ -290,6 +290,12 @@ class MockEngine:
                 "rationale": "Drafted by mock AI from the evidence trail; review and edit before saving.",
                 "rule": rule}
 
+    def advise_scope(self, context: dict[str, Any], candidates: list[dict[str, Any]]) -> dict[str, Any]:
+        """Choose what a new normal is about: the narrowest candidate that explains nearly all of the activity."""
+        from statpivot.scopeadvice import rule_based_advice
+
+        return rule_based_advice(candidates)
+
     @staticmethod
     def _mark(hyps: dict[str, dict[str, Any]], hyp_id: str, status: str, evidence: str) -> None:
         if hyp_id in hyps:

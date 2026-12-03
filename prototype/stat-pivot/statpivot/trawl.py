@@ -28,6 +28,8 @@ import duckdb
 
 from statpivot.contrib import build_contributions
 from statpivot.healthdetect import build_event_health
+from statpivot.newnormal import rule_applies
+from statpivot.relations import build_relationships
 from statpivot.newsystems import build_new_systems as profile_new_systems
 from statpivot.incidents import build_incidents, incident_json
 from statpivot.netdetect import NetSettings, build_all as build_net_detectors
@@ -573,6 +575,21 @@ class Trawler:
                     suppressed_by = {_q(rule['rule_id'])}
                 WHERE status = 'open' AND {' AND '.join(conditions)}""")
 
+    def apply_new_normals(self, rules: list[dict[str, Any]]) -> None:
+        """Apply declared new normals (scoped to one or two things, with a level and a window) to open findings."""
+        if not rules:
+            return
+        cursor = self.con.execute("SELECT * FROM findings WHERE status = 'open' ORDER BY rank")
+        names = [d[0] for d in cursor.description]
+        for row in cursor.fetchall():
+            finding = dict(zip(names, row))
+            for rule in rules:
+                outcome = rule_applies(self.con, finding, rule)
+                if outcome:
+                    self.con.execute("UPDATE findings SET status = ?, suppressed_by = ? WHERE finding_id = ?",
+                                     [outcome, rule["rule_id"], finding["finding_id"]])
+                    break
+
     def build_incident_tables(self) -> None:
         """Group findings into incidents (see :mod:`statpivot.incidents`) and store them with their evidence."""
         started = time.monotonic()
@@ -600,7 +617,8 @@ class Trawler:
 
     # ------------------------------------------------------------------ run
 
-    def run(self, events_path: Path, out_dir: Path, rules: list[dict[str, Any]] | None = None) -> TrawlResult:
+    def run(self, events_path: Path, out_dir: Path, rules: list[dict[str, Any]] | None = None,
+            new_normals: list[dict[str, Any]] | None = None) -> TrawlResult:
         """Run the whole trawl and write Parquet outputs plus a JSON report to ``out_dir``."""
         started = time.monotonic()
         self.load_events(events_path)
@@ -612,6 +630,10 @@ class Trawler:
         self.build_new_values()
         self.build_source_health()
         self.contrib_report = build_contributions(self.con, self.entity_map)
+        site = self._col("device_site") if "device_site" in self.entity_map.dimensions else None
+        self.relations_report = build_relationships(
+            self.con, f"SELECT DISTINCT {self._col('device')} AS server, {site or 'NULL'} AS site FROM events",
+            self.settings.eval_days)
         self.build_off_hours()
         self.net_settings = build_net_detectors(self.con, self.settings.eval_days, NetSettings())
         self.health_settings = build_event_health(self.con, self.settings.eval_days)
@@ -619,6 +641,7 @@ class Trawler:
         self.subsume_event_health()
         self.build_findings()
         self.apply_known_behaviours(rules or [])
+        self.apply_new_normals(new_normals or [])
         self.build_incident_tables()
 
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -633,6 +656,8 @@ class Trawler:
             "incidents": "SELECT * FROM incidents ORDER BY rank",
             "finding_incident": "SELECT * FROM finding_incident",
             "contrib": "SELECT * FROM contrib",
+            "relationships": "SELECT * FROM relationships",
+            "entities": "SELECT * FROM entities",
         }
         for name, sql in exports.items():
             path = out_dir / f"{name}.parquet"

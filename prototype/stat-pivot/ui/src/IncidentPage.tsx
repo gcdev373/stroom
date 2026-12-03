@@ -98,6 +98,7 @@ export function IncidentPage({ incidentId, step, focus = null, ontology }: {
       <Story incident={incident} />
       <ChainTimeline incident={incident} />
       <EventHealthPanel incident={incident} />
+      <p className="small"><a href={`#/graph/incident/${incident.incident_id}`}>See who and what is connected →</a></p>
       <div className="incident-grid">
         <WhoIsInvolved incident={incident} />
         <section className="panel">
