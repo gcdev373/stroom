@@ -121,8 +121,12 @@ def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = N
         return service.store.list_incidents(category=category, include_suppressed=include_suppressed)
 
     @app.get("/api/incidents/{incident_id}")
-    def get_incident(incident_id: str) -> dict[str, Any]:
-        return incidents.view(incident_id)
+    def get_incident(incident_id: str, finding: str | None = None) -> dict[str, Any]:
+        return incidents.view(incident_id, finding)
+
+    @app.get("/api/findings/{finding_id}/incident")
+    def finding_incident(finding_id: str) -> dict[str, str]:
+        return {"incident_id": incidents.incident_for_finding(finding_id)}
 
     @app.post("/api/incidents/{incident_id}/assessment")
     def start_assessment(incident_id: str, force: bool = False, user: str = Depends(current_user)) -> dict[str, Any]:
@@ -134,8 +138,9 @@ def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = N
         return incidents.assessment_status(incident_id)
 
     @app.post("/api/incidents/{incident_id}/sessions")
-    def open_incident_session(incident_id: str, user: str = Depends(current_user)) -> dict[str, Any]:
-        return incidents.open_session(incident_id, user)
+    def open_incident_session(incident_id: str, finding: str | None = None,
+                              user: str = Depends(current_user)) -> dict[str, Any]:
+        return incidents.open_session(incident_id, user, finding)
 
     @app.get("/api/source-health")
     def source_health() -> dict[str, Any]:

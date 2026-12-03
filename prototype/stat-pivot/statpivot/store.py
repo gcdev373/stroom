@@ -112,6 +112,11 @@ class Store:
         rows = self.query("SELECT * FROM incidents WHERE incident_id = ?", [incident_id])
         return self._incident(rows[0]) if rows else None
 
+    def incident_id_for_finding(self, finding_id: str) -> str | None:
+        """The incident a finding belongs to (every finding belongs to exactly one)."""
+        rows = self.query("SELECT incident_id FROM finding_incident WHERE finding_id = ?", [finding_id])
+        return rows[0]["incident_id"] if rows else None
+
     def overview(self) -> dict[str, Any]:
         """Per-category summary for the landing page, plus the feeds that are currently unhealthy."""
         cards = []

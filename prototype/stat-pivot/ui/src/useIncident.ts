@@ -6,7 +6,7 @@ import type { AssessmentStatus, IncidentView, SessionView } from './types';
 
 const POLL_MS = 1500;
 
-export function useIncident(incidentId: string) {
+export function useIncident(incidentId: string, focus: string | null = null) {
   const [view, setView] = useState<IncidentView | null>(null);
   const [assessment, setAssessment] = useState<AssessmentStatus>({ status: 'pending' });
   const [session, setSession] = useState<SessionView | null>(null);
@@ -44,7 +44,7 @@ export function useIncident(incidentId: string) {
     setSession(null);
     setError(null);
     setAssessment({ status: 'pending' });
-    api.incident(incidentId).then((v) => {
+    api.incident(incidentId, focus).then((v) => {
       if (cancelled) return;
       setView(v);
       setAssessment(v.assessment);
@@ -52,16 +52,16 @@ export function useIncident(incidentId: string) {
       start();                                             // asynchronous: the page is already on screen
     }).catch((e) => !cancelled && setError((e as Error).message));
     return () => { cancelled = true; stop(); };
-  }, [incidentId, start]);
+  }, [incidentId, focus, start]);
 
   /** Open a triage session (steps, questions, decision) seeded with the automatic pivots. */
   const openSession = useCallback(async () => {
     try {
-      setSession(await api.openIncidentSession(incidentId));
+      setSession(await api.openIncidentSession(incidentId, focus));
     } catch (e) {
       setError((e as Error).message);
     }
-  }, [incidentId]);
+  }, [incidentId, focus]);
 
   return { view, assessment, session, error, restart: () => start(true), openSession };
 }

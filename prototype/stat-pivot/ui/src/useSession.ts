@@ -17,8 +17,9 @@ export function useSession(findingId: string, incidentId?: string) {
     let cancelled = false;
     setView(null);
     setError(null);
-    const key = sessionKey(incidentId ?? findingId);
-    const open = () => (incidentId ? api.openIncidentSession(incidentId) : api.openSession(findingId));
+    // One session per (incident, finding): the focused finding is the one decisions are recorded against.
+    const key = sessionKey(incidentId ? `${incidentId}.${findingId}` : findingId);
+    const open = () => (incidentId ? api.openIncidentSession(incidentId, findingId) : api.openSession(findingId));
     const existing = sessionStorage.getItem(key);
     const load = existing ? api.getSession(existing).catch(open) : open();
     load.then((v) => {

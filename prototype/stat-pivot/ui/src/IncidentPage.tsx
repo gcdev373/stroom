@@ -1,11 +1,12 @@
 // The incident page. Everything above the assessment is on screen immediately (headline, who is involved, the
 // ghosted chart and the automatic pivots). The assessment arrives afterwards; until then a progress line shows.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { api } from './api';
 import { AssessmentPanel } from './Assessment';
 import { BaselineChart } from './charts';
 import { findingTitle, measureLabel } from './format';
 import { AutoPivotCard, ChainTimeline, Story, WhoIsInvolved } from './IncidentParts';
-import { go } from './router';
+import { go, replace } from './router';
 import { Triage } from './Triage';
 import type { AssessmentStatus, Ontology, PivotSpec, ProposedStep } from './types';
 import { useIncident } from './useIncident';
@@ -46,8 +47,32 @@ function AssessmentArea({ status, engine, autoIds, onRetry, onRunStep, onOpenEvi
   );
 }
 
-export function IncidentPage({ incidentId, step, ontology }: { incidentId: string; step: number | null; ontology: Ontology | null }) {
-  const { view, assessment, error, restart } = useIncident(incidentId);
+/** A finding opened from the "All findings" list. It is shown as the page for its incident, focused on it, so it
+ * gets the same instant page and background assessment as every other way in. The lookup is a single quick query. */
+export function FindingPage({ findingId, step, ontology }: { findingId: string; step: number | null; ontology: Ontology | null }) {
+  const [incidentId, setIncidentId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setIncidentId(null);
+    setError(null);
+    api.incidentOfFinding(findingId).then(({ incident_id }) => {
+      if (cancelled) return;
+      // Replace this URL so that Back returns to the list, not to a redirect that bounces forward again.
+      replace({ name: 'incident', incidentId: incident_id, step, focus: findingId });
+      setIncidentId(incident_id);
+    }).catch((e) => !cancelled && setError((e as Error).message));
+    return () => { cancelled = true; };
+  }, [findingId, step]);
+  if (error) return <p className="error-text" role="alert">{error}</p>;
+  if (!incidentId) return <p className="muted">Loading…</p>;
+  return <IncidentPage incidentId={incidentId} step={step} focus={findingId} ontology={ontology} />;
+}
+
+export function IncidentPage({ incidentId, step, focus = null, ontology }: {
+  incidentId: string; step: number | null; focus?: string | null; ontology: Ontology | null;
+}) {
+  const { view, assessment, error, restart } = useIncident(incidentId, focus);
   const [investigating, setInvestigating] = useState(false);
   // The suggested step the analyst clicked; the investigation runs it once its session is open.
   const [queued, setQueued] = useState<PivotSpec | null>(null);
@@ -57,10 +82,10 @@ export function IncidentPage({ incidentId, step, ontology }: { incidentId: strin
   if (investigating || step !== null) {
     return (
       <div>
-        <button className="link" onClick={() => { setInvestigating(false); setQueued(null); go({ name: 'incident', incidentId, step: null }); }}>
+        <button className="link" onClick={() => { setInvestigating(false); setQueued(null); go({ name: 'incident', incidentId, step: null, focus }); }}>
           ← Back to the incident</button>
-        <Triage findingId={incident.primary_finding_id} step={step} ontology={ontology} initialSpec={queued}
-          incidentId={incidentId} onStep={(i) => go({ name: 'incident', incidentId, step: i })} />
+        <Triage findingId={view.focus_finding_id} step={step} ontology={ontology} initialSpec={queued}
+          incidentId={incidentId} onStep={(i) => go({ name: 'incident', incidentId, step: i, focus })} />
       </div>
     );
   }
@@ -75,7 +100,7 @@ export function IncidentPage({ incidentId, step, ontology }: { incidentId: strin
       <div className="incident-grid">
         <WhoIsInvolved incident={incident} />
         <section className="panel">
-          <h3>{findingTitle(view.findings.find((f) => f.finding_id === incident.primary_finding_id) ?? view.findings[0])}</h3>
+          <h3>{findingTitle(view.findings.find((f) => f.finding_id === view.focus_finding_id) ?? view.findings[0])}</h3>
           <BaselineChart points={view.series.points} highlight={view.series.highlight} label={measureLabel(view.series.measure)} />
         </section>
       </div>
@@ -84,18 +109,24 @@ export function IncidentPage({ incidentId, step, ontology }: { incidentId: strin
         {view.auto_pivots.map((p) => (
           <AutoPivotCard key={p.key} pivot={p} onOpen={() => {
             // Open this pivot's own step (they are the first steps in the session's trail, in this order).
-            if (autoIds[p.key] !== undefined) go({ name: 'incident', incidentId, step: autoIds[p.key] });
+            if (autoIds[p.key] !== undefined) go({ name: 'incident', incidentId, step: autoIds[p.key], focus });
             else investigate(null);
           }} />
         ))}
       </div>
       <AssessmentArea status={assessment} engine={view.engine} onRetry={restart} autoIds={autoIds}
         onRunStep={(s) => investigate(s.spec)}
-        onOpenEvidence={(id) => { if (autoIds[id] !== undefined) go({ name: 'incident', incidentId, step: autoIds[id] }); }} />
+        onOpenEvidence={(id) => { if (autoIds[id] !== undefined) go({ name: 'incident', incidentId, step: autoIds[id], focus }); }} />
       <p><button onClick={() => investigate(null)}>Investigate further and record a decision</button></p>
       {view.findings.length > 1 && (
         <details className="panel"><summary>{view.findings.length} findings in this incident</summary>
-          <ul>{view.findings.map((f) => <li key={f.finding_id}><a href={`#/finding/${f.finding_id}`}>{findingTitle(f)}</a> <span className="muted small">{f.kind}</span></li>)}</ul>
+          <ul>{view.findings.map((f) => (
+            <li key={f.finding_id}>
+              <a href={`#/incident/${incidentId}/finding/${f.finding_id}`}
+                className={f.finding_id === view.focus_finding_id ? 'current' : ''}>{findingTitle(f)}</a>{' '}
+              <span className="muted small">{f.kind}</span>
+            </li>
+          ))}</ul>
         </details>
       )}
     </div>

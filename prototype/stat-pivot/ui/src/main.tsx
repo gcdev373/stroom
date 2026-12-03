@@ -1,10 +1,9 @@
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, currentUser, signIn } from './api';
-import { IncidentPage } from './IncidentPage';
+import { FindingPage, IncidentPage } from './IncidentPage';
 import { CategoryList, Overview } from './Overview';
 import { useRoute } from './router';
-import { Triage } from './Triage';
 import type { Ontology } from './types';
 import { FindingsList, Rules, SourceHealth } from './Views';
 import './styles.css';
@@ -47,9 +46,11 @@ function App() {
       <div className="page">
         {route.name === 'overview' && <Overview />}
         {route.name === 'category' && <CategoryList category={route.category} />}
-        {route.name === 'incident' && <IncidentPage incidentId={route.incidentId} step={route.step} ontology={ontology} />}
+        {route.name === 'incident' && (
+          <IncidentPage incidentId={route.incidentId} step={route.step} focus={route.focus} ontology={ontology} />
+        )}
         {route.name === 'findings' && <FindingsList />}
-        {route.name === 'finding' && <Triage findingId={route.findingId} step={route.step} ontology={ontology} />}
+        {route.name === 'finding' && <FindingPage findingId={route.findingId} step={route.step} ontology={ontology} />}
         {route.name === 'health' && <SourceHealth />}
         {route.name === 'rules' && <Rules />}
       </div>

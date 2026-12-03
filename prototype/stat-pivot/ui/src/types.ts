@@ -240,6 +240,8 @@ export interface AssessmentStatus {
 
 export interface IncidentView {
   incident: Incident;
+  /** The finding whose chart is shown: the one the analyst clicked, or the incident's primary finding. */
+  focus_finding_id: string;
   series: Series;
   findings: Finding[];
   auto_pivots: AutoPivot[];

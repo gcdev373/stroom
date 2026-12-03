@@ -4,8 +4,9 @@
 //   #/category/<key>                 incidents in one category, ordered by concern
 //   #/incident/<incidentId>          an incident (instant page; the assessment arrives afterwards)
 //   #/incident/<id>/step/<i>         the same, focused on trail step i
+//   #/incident/<id>/finding/<fid>    the same page, charting one finding of the incident (optionally /step/<i>)
 //   #/findings                       the raw findings list
-//   #/finding/<findingId>            triage a single finding
+//   #/finding/<findingId>            a finding: resolves to its incident's page, focused on it
 //   #/health                         source health
 //   #/rules                          known behaviours
 import { useEffect, useState } from 'react';
@@ -13,7 +14,7 @@ import { useEffect, useState } from 'react';
 export type Route =
   | { name: 'overview' }
   | { name: 'category'; category: string }
-  | { name: 'incident'; incidentId: string; step: number | null }
+  | { name: 'incident'; incidentId: string; step: number | null; focus: string | null }
   | { name: 'findings' }
   | { name: 'finding'; findingId: string; step: number | null }
   | { name: 'health' }
@@ -24,7 +25,17 @@ export function parse(hash: string): Route {
   const step = parts[2] === 'step' && parts[3] !== undefined ? Number(parts[3]) : null;
   const validStep = step !== null && Number.isFinite(step) ? step : null;
   if (parts[0] === 'category' && parts[1]) return { name: 'category', category: parts[1] };
-  if (parts[0] === 'incident' && parts[1]) return { name: 'incident', incidentId: parts[1], step: validStep };
+  if (parts[0] === 'incident' && parts[1]) {
+    // #/incident/<id>[/finding/<fid>][/step/<i>]
+    let at = 2;
+    let focus: string | null = null;
+    if (parts[at] === 'finding' && parts[at + 1]) {
+      focus = parts[at + 1];
+      at += 2;
+    }
+    const n = parts[at] === 'step' && parts[at + 1] !== undefined ? Number(parts[at + 1]) : null;
+    return { name: 'incident', incidentId: parts[1], step: n !== null && Number.isFinite(n) ? n : null, focus };
+  }
   if (parts[0] === 'finding' && parts[1]) return { name: 'finding', findingId: parts[1], step: validStep };
   if (parts[0] === 'findings') return { name: 'findings' };
   if (parts[0] === 'health') return { name: 'health' };
@@ -38,8 +49,10 @@ export function href(route: Route): string {
   switch (route.name) {
     case 'category':
       return `#/category/${encodeURIComponent(route.category)}`;
-    case 'incident':
-      return withStep(`#/incident/${encodeURIComponent(route.incidentId)}`, route.step);
+    case 'incident': {
+      const base = `#/incident/${encodeURIComponent(route.incidentId)}`;
+      return withStep(route.focus ? `${base}/finding/${encodeURIComponent(route.focus)}` : base, route.step);
+    }
     case 'finding':
       return withStep(`#/finding/${encodeURIComponent(route.findingId)}`, route.step);
     case 'findings':
@@ -55,6 +68,11 @@ export function href(route: Route): string {
 
 export function go(route: Route): void {
   window.location.hash = href(route);
+}
+
+/** Navigate without adding a history entry, so Back does not return to a URL that only redirects. */
+export function replace(route: Route): void {
+  window.location.replace(href(route));
 }
 
 export function useRoute(): Route {

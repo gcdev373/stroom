@@ -71,13 +71,26 @@ class IncidentService:
                     self._auto.pop(stale, None)
         return results
 
-    def view(self, incident_id: str) -> dict[str, Any]:
-        """Everything the page needs to render at once, with no model call."""
+    def incident_for_finding(self, finding_id: str) -> str:
+        """The id of the incident a finding belongs to, so a finding opens as the page for its incident."""
+        incident_id = self.store.incident_id_for_finding(finding_id)
+        if not incident_id:
+            raise NotFound(f"No finding {finding_id}")
+        return incident_id
+
+    def view(self, incident_id: str, finding_id: str | None = None) -> dict[str, Any]:
+        """Everything the page needs to render at once, with no model call.
+
+        ``finding_id`` focuses the page on one finding of the incident (the one the analyst clicked): its chart is
+        shown instead of the primary finding's. A finding that is not in the incident is ignored.
+        """
         incident = self.incident_or_404(incident_id)
-        finding = self.store.get_finding(incident["primary_finding_id"])
+        focus = finding_id if finding_id in incident["finding_ids"] else incident["primary_finding_id"]
+        finding = self.store.get_finding(focus)
         members = [self.store.get_finding(fid) for fid in incident["finding_ids"]]
         return {
             "incident": incident,
+            "focus_finding_id": focus,
             "series": self.store.series_for_finding(finding),
             "findings": [m for m in members if m],
             "auto_pivots": self.auto_pivots(incident),
@@ -137,14 +150,16 @@ class IncidentService:
         finally:
             job.seconds = round(time.monotonic() - job.started, 1)
 
-    def open_session(self, incident_id: str, user: str) -> dict[str, Any]:
-        """Open a triage session for the incident's primary finding, seeded with the automatic pivots as steps.
+    def open_session(self, incident_id: str, user: str, finding_id: str | None = None) -> dict[str, Any]:
+        """Open a triage session for the incident's primary finding (or the focused one), seeded with the automatic
+        pivots as steps.
 
         The sessions machinery (steps, questions, decisions, the evidence trail) is unchanged; the automatic pivots
         simply appear in the trail as steps that were ``ran automatically``.
         """
         incident = self.incident_or_404(incident_id)
-        view = self.triage.open_session(incident["primary_finding_id"], user, assess=False)
+        focus = finding_id if finding_id in incident["finding_ids"] else incident["primary_finding_id"]
+        view = self.triage.open_session(focus, user, assess=False)
         session = self.triage.session_or_404(view["session_id"])
         for pivot in self.auto_pivots(incident):
             if pivot["error"]:

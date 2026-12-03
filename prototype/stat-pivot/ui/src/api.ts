@@ -40,10 +40,14 @@ export const api = {
   ontology: () => call<Ontology>('GET', '/api/ontology'),
   overview: () => call<Overview>('GET', '/api/overview'),
   incidents: (category: string | null) => call<Incident[]>('GET', `/api/incidents${category ? `?category=${encodeURIComponent(category)}` : ''}`),
-  incident: (id: string) => call<IncidentView>('GET', `/api/incidents/${encodeURIComponent(id)}`),
+  incident: (id: string, focus?: string | null) =>
+    call<IncidentView>('GET', `/api/incidents/${encodeURIComponent(id)}${focus ? `?finding=${encodeURIComponent(focus)}` : ''}`),
+  incidentOfFinding: (findingId: string) =>
+    call<{ incident_id: string }>('GET', `/api/findings/${encodeURIComponent(findingId)}/incident`),
   startAssessment: (id: string, force = false) => call<AssessmentStatus>('POST', `/api/incidents/${encodeURIComponent(id)}/assessment?force=${force}`),
   assessmentStatus: (id: string) => call<AssessmentStatus>('GET', `/api/incidents/${encodeURIComponent(id)}/assessment`),
-  openIncidentSession: (id: string) => call<SessionView>('POST', `/api/incidents/${encodeURIComponent(id)}/sessions`),
+  openIncidentSession: (id: string, focus?: string | null) =>
+    call<SessionView>('POST', `/api/incidents/${encodeURIComponent(id)}/sessions${focus ? `?finding=${encodeURIComponent(focus)}` : ''}`),
   findings: (includeSuppressed: boolean) => call<Finding[]>('GET', `/api/findings?include_suppressed=${includeSuppressed}`),
   sourceHealth: () => call<{ periods: HealthPeriod[]; hourly: { feed: string; bucket: string; events: number; expected_events: number | null; delay_s: number | null; status: string }[] }>('GET', '/api/source-health'),
   openSession: (findingId: string) => call<SessionView>('POST', '/api/sessions', { finding_id: findingId }),
