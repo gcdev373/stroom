@@ -18,20 +18,29 @@ export function StageChart({ chart }: { chart: StageChartData }) {
     const host = ref.current;
     if (!host) return;
     const days = chart.grain === 'day';
-    const data = chart.rows.map((d) => ({ ...d, date: new Date(d.bucket) }));
+    const every = Math.max(1, Math.ceil(chart.buckets.length / 8));       // at most about eight labels on the axis
+    const label = (b: string, i: number) => {
+      if (i % every !== 0) return '';
+      const d = new Date(b);
+      const date = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+      return days ? date : `${String(d.getHours()).padStart(2, '0')}:00${d.getHours() < every ? ` ${date}` : ''}`;
+    };
     const node = Plot.plot({
       width: host.clientWidth || 640, height: 230, marginLeft: 44, marginBottom: 28,
       style: { background: 'transparent', color: 'var(--text)' },
-      x: { type: 'band', label: null, tickFormat: (d: Date) => (days ? d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })
-        : d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })), ticks: 8 },
+      // The domain is the incident's whole window, identical for every stage, so the charts line up.
+      x: { type: 'band', domain: chart.buckets, label: null, tickFormat: label, padding: 0.1 },
       y: { grid: true, label: 'events' },
       color: { domain: chart.series, range: chart.series.map((s) => colours.get(s) as string) },
-      marks: [Plot.barY(data, { x: 'date', y: 'value', fill: 'series', order: chart.series.join(','), title: (d: { series: string; value: number; bucket: string }) =>
-        `${d.series}\n${d.value.toLocaleString('en-GB')} at ${d.bucket.replace('T', ' ').slice(0, 16)}` }), Plot.ruleY([0])],
+      marks: [
+        Plot.barY(chart.rows, { x: 'bucket', y: 'value', fill: 'series', order: chart.series, title: (d: { series: string; value: number; bucket: string }) =>
+          `${d.series}\n${d.value.toLocaleString('en-GB')} at ${d.bucket.replace('T', ' ').slice(0, 16)}` }),
+        Plot.ruleY([0]),
+      ],
     });
     host.replaceChildren(node);
     return () => host.replaceChildren();
-  }, [chart, days_key(chart)]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [chart]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <figure className="stage-chart">
@@ -49,4 +58,3 @@ export function StageChart({ chart }: { chart: StageChartData }) {
   );
 }
 
-const days_key = (chart: StageChartData) => `${chart.rows.length}|${chart.series.join(',')}`;

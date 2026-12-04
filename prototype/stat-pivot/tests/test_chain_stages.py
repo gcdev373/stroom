@@ -156,7 +156,9 @@ def test_each_stage_has_one_combined_chart_with_the_new_things_flagged(client):
     # Execution: one chart over one window; the five commands never run there before are the flagged ones.
     execution = charts["Execution"]
     assert set(execution["flag"]) == {"certutil", "net", "powershell", "sc", "whoami"}
-    assert {"ipconfig", "nslookup", "ping", "systeminfo", "tasklist"} <= set(execution["series"]) - set(execution["flag"])
+    # The chart covers only the incident's day, so it shows the two ordinary commands that ran then (the others had run
+    # in the weeks before, which the takeaway says) next to the five new ones.
+    assert set(execution["series"]) - set(execution["flag"]) == {"nslookup", "systeminfo"}
     assert "5 command(s) had never run on srv-fin-01" in execution["takeaway"]
     # Reconnaissance: a spike of denials in one hour against a quiet background.
     recon = charts["Reconnaissance"]
@@ -178,3 +180,31 @@ def test_the_incident_graph_centres_on_everything_the_chain_is_about_including_w
     assert {"machine:wks-0412", "machine:srv-fin-01", "user:svc-backup", "machine:203.0.113.200"} <= centres
     assert len(graph["nodes"]) <= 30
     assert {n["id"] for n in graph["nodes"] if n["centre"]} == centres      # the UI draws these in full, the rest dimmed
+
+
+@slow
+def test_every_stage_chart_covers_the_same_window_so_the_stages_line_up(client):
+    incident = scan(client)
+    charts = {stage: client.get(f"/api/incidents/{incident['incident_id']}/stages/{stage}").json()["chart"]
+              for stage in STAGES[:4]}
+    first = charts["Reconnaissance"]
+    # The incident's own window, in whole hours (it is under two days long), and identical for every stage.
+    assert first["window"] == {"start": incident["start"].replace(" ", "T"), "end": incident["end"].replace(" ", "T")} \
+        or first["window"]["start"].startswith(incident["start"][:10])
+    assert first["grain"] == "hour" and len(first["buckets"]) == 24
+    for stage, chart in charts.items():
+        assert chart["buckets"] == first["buckets"] and chart["grain"] == first["grain"] and chart["window"] == first["window"], stage
+        assert {row["bucket"] for row in chart["rows"]} <= set(chart["buckets"]), stage      # nothing outside the axis
+    # What happened when is now readable across the charts: the scan, then the logon, then the commands.
+    def peak(chart, series=None):
+        by_hour = {}
+        for row in chart["rows"]:
+            if series is None or row["series"] in series:
+                by_hour[row["bucket"]] = by_hour.get(row["bucket"], 0) + row["value"]
+        return max(by_hour, key=by_hour.get)
+    assert peak(first, ["denied"]).endswith("T21:00:00")
+    assert peak(charts["Credential access"], ["wks-0412 (failed)"]).endswith("T22:00:00")
+    assert peak(charts["Execution"], charts["Execution"]["flag"]).endswith("T22:00:00")
+    # The history that used to stretch the axis is still used, but only for the sentence.
+    assert "5 others had run there before" in charts["Execution"]["takeaway"]
+    assert "In the 21 days before it made 0 connections" in charts["Exfiltration"]["takeaway"]

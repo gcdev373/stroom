@@ -330,6 +330,8 @@ export interface StageSummary {
 
 export interface StageChart {
   title: string; grain: 'hour' | 'day'; rows: { bucket: string; series: string; value: number }[];
+  /** Every time slot of the incident's window, the same for every stage, so empty slots are on the axis too. */
+  buckets: string[]; window: { start: string; end: string };
   series: string[]; flag: string[]; flag_label: string; takeaway: string; description: string;
 }
 
