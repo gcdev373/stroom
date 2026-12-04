@@ -17,7 +17,7 @@ def test_aliases_translate_in_filters_group_by_and_measures():
     spec = _spec(filters=[{"dim": "address", "op": "eq", "values": ["203.0.113.77"]},
                           {"dim": "host", "op": "in", "values": ["wks-0412"]}],
                  group_by=["address", "host"], measure="distinct:host")
-    assert [item.dim for item in spec.filters] == ["src_ip", "src_host"]
+    assert [item.dim for item in spec.filters] == ["src_ip", "host"]      # host matches a machine in either role
     assert spec.group_by == ["src_ip", "src_host"]
     assert spec.measure == "distinct:src_host"
 

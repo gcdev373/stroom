@@ -379,10 +379,15 @@ def cache_key(incident: dict[str, Any], data_version: str) -> str:
 
 def run_auto_pivots(store, incident: dict[str, Any], finding: dict[str, Any]) -> list[dict[str, Any]]:
     """Run the planned pivots for an incident, keeping a compact result and a one-line takeaway for each."""
+    return run_steps(store, plan(incident), finding)
+
+
+def run_steps(store, steps: list[AutoStep], finding: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Run some planned pivots, keeping a compact result and a one-line takeaway for each."""
     from statpivot.pivot import PivotSpec
 
     results = []
-    for step in plan(incident):
+    for step in steps:
         entry: dict[str, Any] = {"key": step.key, "title": step.spec["title"], "spec": step.spec, "auto": True,
                                  "description": "", "columns": [], "rows": [], "overlay": None, "row_count": 0,
                                  "ms": 0, "takeaway": "", "error": None, "window": {}}

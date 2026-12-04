@@ -324,8 +324,22 @@ export interface AssessmentStatus {
   engine?: string;
 }
 
+export interface StageSummary {
+  stage: string; seen: boolean; time: string | null; what: string | null; finding_id: string | null; selectable: boolean;
+}
+
+export interface StageView {
+  stage: string; seen: boolean; time: string | null; why: string; saw: string | null; looked_for: string | null;
+  checked: string | null; pivots: AutoPivot[]; finding_id: string | null; index: number;
+  events: { event_time: string; system: string; action: string; type_id: string | null; user_id: string | null;
+    src_host: string | null; src_ip: string | null; dest_host: string | null; dest_port: string | null;
+    command: string | null; description: string | null }[];
+}
+
 export interface IncidentView {
   incident: Incident;
+  /** The kill-chain stages of an attack chain, each with whether it was seen and whether it can be opened. */
+  stages: StageSummary[] | null;
   /** The finding whose chart is shown: the one the analyst clicked, or the incident's primary finding. */
   focus_finding_id: string;
   series: Series;

@@ -254,9 +254,47 @@ class Store:
               AND bucket >= ? AND bucket < ? ORDER BY bucket""",
                           [entity_dim, entity, action, measure, grain, start, end])
 
+    # What each detector finding measures per hour, and over which events: (SQL measure, WHERE over events, parameter).
+    # These findings come from detector tables, not from the dense statistics, so there is no stored series; this is
+    # the same quantity computed from the events. The "normal" drawn is the source's own previous hourly maximum,
+    # which is exactly what the detector compares against.
+    _DETECTOR_SERIES = {
+        "port_scan": ("count(DISTINCT dest_port)", "action = 'Network' AND src_host = ?"),
+        "host_sweep": ("count(DISTINCT dest_host)", "action = 'Network' AND src_host = ?"),
+        "spray": ("count(DISTINCT user_id)", "action = 'Authenticate' AND NOT outcome_success AND src_ip = ?"),
+        "compromise": ("count(*)", "action = 'Authenticate' AND user_id = ?"),
+        "rare_command": ("count(*)", "action = 'Process' AND dest_host = ?"),
+    }
+
+    def detector_series(self, finding: dict[str, Any]) -> dict[str, Any] | None:
+        """An hourly series for a detector finding (scan, sweep, spray, compromise, rare command), or None."""
+        spec = self._DETECTOR_SERIES.get(finding["kind"])
+        if not spec:
+            return None
+        measure_sql, where = spec
+        bucket = datetime.fromisoformat(finding["bucket"]).replace(minute=0, second=0, microsecond=0)
+        start, end = bucket - timedelta(hours=48), bucket + timedelta(hours=12)
+        rows = self.query(f"""
+            WITH hourly AS (SELECT date_trunc('hour', event_time) AS b, {measure_sql} AS v FROM events
+                            WHERE {where} GROUP BY 1)
+            SELECT h.range AS bucket, coalesce(a.v, 0) AS value,
+                   (SELECT max(v) FROM hourly WHERE b < ?) AS prior_max
+            FROM range(?::TIMESTAMP, ?::TIMESTAMP, INTERVAL 1 HOUR) h LEFT JOIN hourly a ON a.b = h.range
+            ORDER BY 1""", [finding["entity"], start, start, end])
+        prior = float(rows[0]["prior_max"] or 0) if rows else 0.0
+        points = [{"bucket": r["bucket"], "value": r["value"], "expected": prior / 2 if prior else None,
+                   "lower": 0.0 if prior else None, "upper": prior if prior else None, "z": None,
+                   "peer_median": None, "peer_z": None, "excluded": False} for r in rows]
+        return {"entity_dim": finding["entity_dim"], "entity": finding["entity"], "action": finding["action"],
+                "measure": finding["measure"], "grain": "hour", "highlight": finding["bucket"], "points": points,
+                "normal_is": "its own previous hourly maximum"}
+
     def series_for_finding(self, finding: dict[str, Any], days_before: int = 21,
                            days_after: int = 3) -> dict[str, Any]:
         """The finding's own series around it, for the ghosted-baseline chart."""
+        detector = self.detector_series(finding)
+        if detector:
+            return detector
         bucket = datetime.fromisoformat(finding["bucket"])
         if finding["kind"] == "new_value":
             measure, action, grain = "count", finding["action"], "day"

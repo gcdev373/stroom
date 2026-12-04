@@ -13,7 +13,7 @@ import logging
 import re
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -137,6 +137,10 @@ def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = N
     def get_incident(incident_id: str, finding: str | None = None) -> dict[str, Any]:
         return incidents.view(incident_id, finding)
 
+    @app.get("/api/incidents/{incident_id}/stages/{stage}")
+    def incident_stage(incident_id: str, stage: str) -> dict[str, Any]:
+        return incidents.stage(incident_id, stage)
+
     @app.get("/api/findings/{finding_id}/incident")
     def finding_incident(finding_id: str) -> dict[str, str]:
         return {"incident_id": incidents.incident_for_finding(finding_id)}
@@ -188,8 +192,9 @@ def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = N
         return service.new_normal_preview(session_id, body.scope, body.weekdays, body.hours, body.level)
 
     @app.get("/api/graph")
-    def graph(centre: list[str] | None = None, incident: str | None = None, depth: int = 1, cap: int = 60,
-              days: int | None = None, rels: list[str] | None = None) -> dict[str, Any]:
+    def graph(centre: list[str] | None = Query(default=None), incident: str | None = None, depth: int = 1,
+              cap: int = 60, days: int | None = None,
+              rels: list[str] | None = Query(default=None)) -> dict[str, Any]:
         """A neighbourhood: of the given nodes (``kind:name``) or of everything an incident is about."""
         from statpivot.graph import incident_centres
 

@@ -19,6 +19,10 @@ export function measureLabel(measure: string): string {
     distinct_device: 'distinct devices',
     distinct_object: 'distinct objects',
     receipt_delay_s: 'receipt delay (s)',
+    distinct_port: 'distinct ports',
+    distinct_host: 'distinct hosts',
+    distinct_account: 'distinct accounts',
+    new_command: 'commands never seen before',
     new_event_type: 'new event type',
     new_object: 'new object',
   } as Record<string, string>)[measure] ?? measure.replace(/_/g, ' ');

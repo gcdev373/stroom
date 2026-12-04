@@ -1,5 +1,5 @@
 // Thin client for the backend API. The analyst's name is sent with every request (prototype identity).
-import type { AssessmentStatus, Finding, HealthPeriod, ClosedIncident, EntityHit, EntityPage, Graph, Incident, IncidentView, NewNormalOptions, NewSystem, Ontology, Overview, PivotSpec, Rule, RuleDraft, SessionView, StepEntry } from './types';
+import type { AssessmentStatus, Finding, HealthPeriod, ClosedIncident, EntityHit, StageView, EntityPage, Graph, Incident, IncidentView, NewNormalOptions, NewSystem, Ontology, Overview, PivotSpec, Rule, RuleDraft, SessionView, StepEntry } from './types';
 
 const USER_KEY = 'statpivot.user';
 
@@ -84,6 +84,8 @@ export const api = {
     call<EntityHit[]>('GET', `/api/entities?q=${encodeURIComponent(q)}${kind ? `&kind=${encodeURIComponent(kind)}` : ''}`),
   entity: (kind: string, name: string) =>
     call<EntityPage>('GET', `/api/entities/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`),
+  stage: (incidentId: string, stage: string) =>
+    call<StageView>('GET', `/api/incidents/${encodeURIComponent(incidentId)}/stages/${encodeURIComponent(stage)}`),
   closed: () => call<ClosedIncident[]>('GET', '/api/closed'),
   newSystems: () => call<NewSystem[]>('GET', '/api/new-systems'),
   markLive: (system: string, rationale: string, start: string | null, expectedActions: string[]) =>

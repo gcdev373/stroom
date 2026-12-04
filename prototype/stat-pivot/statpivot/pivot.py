@@ -73,6 +73,13 @@ SPEC_JSON_SCHEMA: dict[str, Any] = {
 DIMENSION_ALIASES = {"host": "src_host", "address": "src_ip"}
 
 
+def filter_dimension(name: str) -> str:
+    """The dimension a *filter* uses. ``host`` stays ``host`` and matches a machine in either role (source or
+    destination): a scanned server is the destination of the scan and the source of what it sends out, and the
+    finding says only "host". Everything else is as :func:`canonical_dimension`."""
+    return "host" if name == "host" else canonical_dimension(name)
+
+
 def canonical_dimension(name: str) -> str:
     """The entity-map dimension for a name that may be a finding's entity dimension (e.g. 'address' -> 'src_ip')."""
     return DIMENSION_ALIASES.get(name, name)
@@ -131,7 +138,7 @@ class PivotSpec:
                 title=str(data.get("title") or "Untitled step")[:120],
                 rationale=str(data.get("rationale") or "")[:400],
                 intent=str(data.get("intent") or "custom"),
-                filters=[Filter(canonical_dimension(str(item["dim"])), str(item.get("op", "eq")),
+                filters=[Filter(filter_dimension(str(item["dim"])), str(item.get("op", "eq")),
                                 [str(v) for v in item["values"]])
                          for item in data.get("filters") or []],
                 window=Window(anchor=str(window.get("anchor", "finding")),
@@ -219,7 +226,7 @@ def validate(spec: PivotSpec, entity_map: EntityMap) -> None:
         if name not in dims:
             raise PivotError(f"Unknown group_by dimension '{name}'. Known dimensions: {known}")
     for item in spec.filters:
-        if item.dim not in dims:
+        if item.dim not in dims and item.dim != "host":
             raise PivotError(f"Unknown filter dimension '{item.dim}'. Known dimensions: {known}")
         if item.op not in OPS:
             raise PivotError(f"filter op must be one of {OPS}")
@@ -234,21 +241,25 @@ def validate(spec: PivotSpec, entity_map: EntityMap) -> None:
         _stats_target(spec, entity_map)  # raises with a helpful message if not expressible
 
 
-def _stats_target(spec: PivotSpec, entity_map: EntityMap) -> dict[str, str]:
-    """The precomputed series a baseline/peer overlay reads from. Only some pivots map to one."""
+def _stats_target(spec: PivotSpec, entity_map: EntityMap) -> dict[str, str] | None:
+    """The precomputed series a baseline/peer overlay reads from, or None when none is kept for this pivot.
+
+    A structural mistake (a group_by, or no hour/day grain) still raises: the step cannot be what was meant. Asking
+    to compare a measure or a scope that has no learned normal (distinct ports from one host, say) is not a mistake:
+    the step runs and shows the observed values, and says so.
+    """
     if spec.group_by:
         raise PivotError("compare needs no group_by: it overlays one series on its learned normal")
     if spec.time_grain not in ("hour", "day"):
         raise PivotError("compare needs time_grain 'hour' or 'day'")
     if spec.measure not in STAT_MEASURES:
-        raise PivotError(f"compare supports measures {sorted(STAT_MEASURES)}")
+        return None
     entity_filters = [item for item in spec.filters
                       if item.dim in entity_map.stat_entities and item.op == "eq"]
     action_filters = [item for item in spec.filters if item.dim == "action" and item.op == "eq"]
     others = [item for item in spec.filters if item not in entity_filters and item not in action_filters]
     if len(entity_filters) != 1 or others or len(action_filters) > 1:
-        raise PivotError("compare needs exactly one eq filter on one of "
-                         f"{entity_map.stat_entities}, optionally one eq filter on action, and nothing else")
+        return None
     return {"entity_dim": entity_filters[0].dim, "entity": entity_filters[0].values[0],
             "action": action_filters[0].values[0] if action_filters else "*",
             "measure": STAT_MEASURES[spec.measure], "grain": spec.time_grain}
@@ -266,6 +277,15 @@ def _measure_sql(spec: PivotSpec, entity_map: EntityMap) -> str:
 def _filters_sql(spec: PivotSpec, entity_map: EntityMap) -> tuple[list[str], list[Any]]:
     clauses, params = [], []
     for item in spec.filters:
+        if item.dim == "host":
+            both = [entity_map.dimensions[name].column for name in ("src_host", "dest_host")]
+            marks = ", ".join("?" for _ in item.values)
+            if item.op == "ne":
+                clauses.append("(" + " AND ".join(f"({c} IS NULL OR {c} <> ?)" for c in both) + ")")
+            else:
+                clauses.append("(" + " OR ".join(f"{c} IN ({marks})" for c in both) + ")")
+            params.extend(item.values * len(both))
+            continue
         column = entity_map.dimensions[item.dim].column
         if item.op == "eq":
             clauses.append(f"{column} = ?")
@@ -279,7 +299,7 @@ def _filters_sql(spec: PivotSpec, entity_map: EntityMap) -> tuple[list[str], lis
     return clauses, params
 
 
-def describe(spec: PivotSpec, window: ResolvedWindow) -> str:
+def describe(spec: PivotSpec, window: ResolvedWindow, has_baseline: bool = True) -> str:
     """Plain-English description shown on the step card, so the analyst sees exactly what will run."""
     measure = {"count": "number of events", "delay": "median receipt delay"}.get(
         spec.measure, f"number of distinct {spec.measure.split(':', 1)[-1]}s")
@@ -293,7 +313,9 @@ def describe(spec: PivotSpec, window: ResolvedWindow) -> str:
     if spec.time_grain != "none":
         parts.append(f"per {spec.time_grain}")
     parts.append(f"from {window.start:%a %d %b %H:%M} to {window.end:%a %d %b %H:%M}")
-    if spec.compare == "baseline":
+    if spec.compare != "none" and not has_baseline:
+        parts.append("(no learned normal is kept for this, so only the observed values are shown)")
+    elif spec.compare == "baseline":
         parts.append("against its learned normal")
     elif spec.compare == "peers":
         parts.append("against its peers")
@@ -341,6 +363,8 @@ def compile_pivot(spec: PivotSpec, entity_map: EntityMap, finding_time: datetime
             SELECT base.* FROM base JOIN top USING ({keys}) ORDER BY bucket, {keys} LIMIT 4000"""
         columns = ["bucket"] + group_names + ["value"]
 
+    stats = _stats_target(spec, entity_map) if spec.compare != "none" else None
     return CompiledPivot(
-        sql=sql, params=params, columns_hint=columns, description=describe(spec, window), window=window,
-        overlay=spec.compare, stats_series=_stats_target(spec, entity_map) if spec.compare != "none" else None)
+        sql=sql, params=params, columns_hint=columns,
+        description=describe(spec, window, stats is not None or spec.compare == "none"),
+        window=window, overlay=spec.compare if stats else "none", stats_series=stats)

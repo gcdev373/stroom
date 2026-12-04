@@ -21,6 +21,7 @@ from typing import Any
 
 from statpivot.autopivot import cache_key, run_auto_pivots
 from statpivot.service import NotFound, TriageService
+from statpivot.stages import stage_list
 from statpivot.triage import Tools
 
 
@@ -71,6 +72,18 @@ class IncidentService:
                     self._auto.pop(stale, None)
         return results
 
+    def stage(self, incident_id: str, stage: str) -> dict[str, Any]:
+        """The evidence for one stage of an attack chain (see :mod:`statpivot.stages`)."""
+        from statpivot.stages import stage_view
+
+        incident = self.incident_or_404(incident_id)
+        if not incident.get("chain"):
+            raise NotFound(f"Incident {incident_id} is not an attack chain")
+        found = stage_view(self.store, incident, stage, self.store.get_finding(incident["primary_finding_id"]))
+        if found is None:
+            raise NotFound(f"There is nothing to show for stage '{stage}' of this incident")
+        return found
+
     def incident_for_finding(self, finding_id: str) -> str:
         """The id of the incident a finding belongs to, so a finding opens as the page for its incident."""
         incident_id = self.store.incident_id_for_finding(finding_id)
@@ -90,6 +103,7 @@ class IncidentService:
         members = [self.store.get_finding(fid) for fid in incident["finding_ids"]]
         return {
             "incident": incident,
+            "stages": stage_list(incident) if incident.get("chain") else None,
             "focus_finding_id": focus,
             "series": self.store.series_for_finding(finding),
             "findings": [m for m in members if m],

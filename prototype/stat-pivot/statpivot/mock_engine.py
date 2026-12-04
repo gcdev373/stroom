@@ -12,7 +12,10 @@ from typing import Any
 from statpivot.pivot import PivotError, PivotSpec, validate
 
 MEASURE_TO_SPEC = {"count": "count", "distinct_user": "distinct:user", "distinct_device": "distinct:device",
-                   "distinct_object": "distinct:object", "receipt_delay_s": "delay"}
+                   "distinct_object": "distinct:object", "receipt_delay_s": "delay",
+                   # the detector findings' own measures, as pivot measures
+                   "distinct_port": "distinct:dest_port", "distinct_host": "distinct:dest_host",
+                   "distinct_account": "distinct:user", "new_command": "distinct:command"}
 CHANGE_ACTIONS = ["Update", "Install", "Authorise"]
 
 

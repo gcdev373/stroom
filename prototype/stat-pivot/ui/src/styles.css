@@ -80,6 +80,8 @@ nav.top .muted { color: #9aa6b4; }
 .glabel { font-size: 10px; fill: #3a4452; pointer-events: none; paint-order: stroke; stroke: #fcfdfe; stroke-width: 3px; }
 .graph-layout { display: grid; grid-template-columns: 1fr; gap: 0.8rem; }
 .graph-layout:has(.graph-side) { grid-template-columns: 1fr 22rem; }
+.graph-tile .graph-box { padding: 0; }
+.graph-tile .graph-side { max-height: 26rem; }
 .graph-box { padding: 0.3rem; }
 .graph-side { max-height: 36rem; overflow: auto; }
 .graph-controls { display: flex; gap: 1.2rem; align-items: center; flex-wrap: wrap; margin: 0.5rem 0; }
@@ -94,3 +96,13 @@ nav.top .muted { color: #9aa6b4; }
 .legend i.ring { background: transparent; border: 2px solid #d9534f; }
 .legend i.ring.green { border: 2px dashed #3a9a5a; }
 .legend i.line { width: 1.2rem; height: 0; border-radius: 0; border-top: 2px dashed #d9534f; }
+
+.bignumber { margin: 0.4rem 0; font-size: 2.2rem; line-height: 1; }
+.chart-note { margin: 0.2rem 0; }
+.chain .stages li button { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 0.15rem; width: 100%; cursor: pointer; }
+.chain .stages li button:disabled { cursor: default; opacity: 0.6; }
+.chain .stages li.current { outline: 2px solid var(--accent); }
+.chain .stages li button:focus-visible { outline: 2px solid var(--accent); }
+.stage-evidence .why { color: var(--muted); }
+.stage-nav { margin: 0.6rem 0 0; }
+.stage-evidence h4 { margin: 0 0 0.3rem; }
