@@ -5,13 +5,6 @@ import { ConcernBadge } from './Overview';
 import { num, when } from './format';
 import type { AutoPivot, Incident } from './types';
 
-const SHAPE_TEXT: Record<string, string> = {
-  one_actor: 'One actor',
-  few_actors: 'A few people',
-  broad: 'Many people',
-  minor: 'Very little activity',
-};
-
 export function Story({ incident }: { incident: Incident }) {
   return (
     <section className="panel story">
@@ -89,35 +82,27 @@ export function EventHealthPanel({ incident }: { incident: Incident }) {
   );
 }
 
-export function WhoIsInvolved({ incident }: { incident: Incident }) {
-  const e = incident.evidence;
+const SHOWN = 6;
+
+/** The first few rows of a table-style result, so the card shows its evidence without a click. */
+function PivotTable({ columns, rows, total }: { columns: string[]; rows: AutoPivot['rows']; total: number }) {
+  const shown = rows.slice(0, SHOWN);
   return (
-    <section className="panel who">
-      <h3>Who is involved</h3>
-      <p><strong>{SHAPE_TEXT[e.shape] ?? e.shape}</strong> · {num(e.distinct_users)} user{e.distinct_users === 1 ? '' : 's'}
-        {e.top_share > 0 && ` · the busiest accounts for ${(e.top_share * 100).toFixed(e.top_share < 0.1 ? 1 : 0)}% of the activity`}</p>
-      {e.contributors.length > 0 && e.shape !== 'broad' && (
-        <table className="contributors">
-          <thead><tr><th>User</th><th>Dept</th><th>Events</th><th>Objects</th><th>Share</th><th>Active</th></tr></thead>
-          <tbody>
-            {e.contributors.map((c) => (
-              <tr key={c.user}>
-                <td>{c.user}</td><td>{c.department ?? '-'}</td><td>{num(c.events)}</td><td>{num(c.objects)}</td>
-                <td><span className="bar" style={{ width: `${Math.max(2, c.share * 100)}%` }} /> {(c.share * 100).toFixed(0)}%</td>
-                <td className="small">{when(c.first)} – {when(c.last).split(', ').pop()}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      {e.actor && (e.off_hours_score ?? 0) > 0 && (
-        <ul className="actor-stats">
-          {(e.off_hours_score ?? 0) >= 0.3 && <li>Unusual hours: {Math.round((e.off_hours_score ?? 0) * 100)}% unlike their normal pattern</li>}
-          {(e.objects_peers_never_touch ?? 0) > 0 && <li>{e.objects_peers_never_touch} of {e.objects_touched} objects: nobody else in their department has touched them</li>}
-          {(e.new_objects_for_actor ?? 0) > 0 && <li>{e.new_objects_for_actor} objects they had never used before</li>}
-        </ul>
-      )}
-    </section>
+    <div className="table-wrap compact">
+      <table>
+        <thead><tr>{columns.map((c) => <th key={c} className={c === 'value' ? 'num' : ''}>{c.replace(/_/g, ' ')}</th>)}</tr></thead>
+        <tbody>
+          {shown.map((row, i) => (
+            <tr key={i}>{columns.map((c) => (
+              <td key={c} className={c === 'value' ? 'num' : ''}>
+                {c === 'bucket' ? when(String(row[c])) : c === 'value' && typeof row[c] === 'number' ? num(row[c] as number) : String(row[c] ?? '∅')}
+              </td>
+            ))}</tr>
+          ))}
+        </tbody>
+      </table>
+      {total > shown.length && <p className="muted small">Top {shown.length} of {total} rows.</p>}
+    </div>
   );
 }
 
@@ -135,7 +120,10 @@ export function AutoPivotCard({ pivot, onOpen }: { pivot: AutoPivot; onOpen: () 
         && <BaselineChart points={pivot.overlay} label={pivot.spec.measure} height={150} />}
       {!pivot.error && !pivot.overlay && pivot.rows.length > 0 && pivot.spec.view !== 'table'
         && <StepChart columns={pivot.columns} rows={pivot.rows} view={pivot.spec.view} />}
-      <button className="link" onClick={onOpen}>Show the full table and refine</button>
+      {!pivot.error && !(pivot.overlay && pivot.overlay.length > 0) && pivot.rows.length > 0 && pivot.spec.view === 'table'
+        && <PivotTable columns={pivot.columns} rows={pivot.rows} total={pivot.row_count} />}
+      {!pivot.error && pivot.rows.length === 0 && <p className="muted small">No matching events.</p>}
+      <button className="link" onClick={onOpen}>{pivot.row_count > SHOWN ? `Show all ${pivot.row_count} rows and refine` : 'Open and refine'}</button>
     </article>
   );
 }

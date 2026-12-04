@@ -6,7 +6,7 @@ import { AssessmentPanel } from './Assessment';
 import { BaselineChart } from './charts';
 import { findingTitle, measureLabel } from './format';
 import { GraphTile } from './GraphTile';
-import { AutoPivotCard, EventHealthPanel, Story, WhoIsInvolved } from './IncidentParts';
+import { AutoPivotCard, EventHealthPanel, Story } from './IncidentParts';
 import { StagePanel } from './StagePanel';
 import { go, replace } from './router';
 import { Triage } from './Triage';
@@ -107,9 +107,6 @@ export function IncidentPage({ incidentId, step, focus = null, ontology }: {
           <BaselineChart points={view.series.points} highlight={view.series.highlight} label={measureLabel(view.series.measure)} />
         </section>
       </div>
-      <details className="panel who-details"><summary>Who is involved: the people, in numbers</summary>
-        <WhoIsInvolved incident={incident} />
-      </details>
       <h2 className="section-title">What we already checked</h2>
       <div className="auto-grid">
         {view.auto_pivots.map((p) => (

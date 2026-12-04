@@ -76,11 +76,6 @@ label.block { display: block; margin-top: 0.5rem; }
 .facts { margin: 0.3rem 0 0; padding-left: 1.2rem; }
 .facts li { margin: 0.2rem 0; }
 .incident-grid { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(420px, 2fr); gap: 1rem; align-items: start; }
-.who-details > summary { cursor: pointer; font-weight: 600; }
-.who-details .who { border: none; padding: 0; margin: 0.4rem 0 0; }
-.contributors td, .contributors th { padding: 0.2rem 0.5rem; }
-.contributors .bar { display: inline-block; height: 0.55rem; background: var(--actual); border-radius: 2px; vertical-align: middle; max-width: 70px; }
-.actor-stats { margin: 0.5rem 0 0; padding-left: 1.2rem; }
 .section-title { font-size: 1.05rem; margin: 1rem 0 0.5rem; }
 .auto-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 0.9rem; }
 .auto-pivot header { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
@@ -101,3 +96,7 @@ label.block { display: block; margin-top: 0.5rem; }
 .chain .stages li.unseen { color: var(--muted); }
 .chain .stages li:not(:last-child)::after { content: '›'; position: absolute; right: -0.55rem; top: 50%; transform: translateY(-50%); color: var(--muted); }
 @media (max-width: 900px) { .chain .stages { grid-template-columns: 1fr; } }
+
+.table-wrap.compact { max-height: none; margin-top: 0.3rem; }
+.table-wrap.compact th, .table-wrap.compact td { padding: 0.2rem 0.5rem; font-size: 0.88rem; }
+.table-wrap.compact .num { text-align: right; font-variant-numeric: tabular-nums; }

@@ -43,7 +43,7 @@ export function StageChart({ chart }: { chart: StageChartData }) {
           <span key={s}><i style={{ background: colours.get(s) }} />{s}{flagged.has(s) ? ' \u25CF' : ''}</span>
         ))}
       </p>
-      {chart.flag.length > 0 && <p className="muted small"><span className="red-dot">\u25CF</span> in red: {chart.flag_label}</p>}
+      {chart.flag.length > 0 && <p className="muted small"><span className="red-dot">●</span> in red: {chart.flag_label}</p>}
       <p className="muted small">{chart.description}</p>
     </figure>
   );

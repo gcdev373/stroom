@@ -37,11 +37,11 @@ export function GraphTile({ incidentId }: { incidentId: string }) {
     <section className="panel graph-tile" aria-label="Who and what is connected">
       <header className="panel-head">
         <h3>Who and what is involved</h3>
-        {centre && <button className="link" onClick={() => setCentre(null)}>\u2190 the incident</button>}
-        <a className="small" href={centre ? `#/graph/${encodeURIComponent(centre)}` : `#/graph/incident/${incidentId}`}>Full size \u2192</a>
+        {centre && <button className="link" onClick={() => setCentre(null)}>← the incident</button>}
+        <a className="small" href={centre ? `#/graph/${encodeURIComponent(centre)}` : `#/graph/incident/${incidentId}`}>Full size →</a>
       </header>
       {error && <p className="error-text" role="alert">{error}</p>}
-      {!graph && !error && <p className="muted">Loading\u2026</p>}
+      {!graph && !error && <p className="muted">Loading…</p>}
       {graph && (
         <>
           <GraphView compact graph={graph} selected={selected?.id ?? null} onSelect={setSelected}
