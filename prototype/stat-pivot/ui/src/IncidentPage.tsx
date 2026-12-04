@@ -100,14 +100,16 @@ export function IncidentPage({ incidentId, step, focus = null, ontology }: {
       <Story incident={incident} />
       {view.stages && <StagePanel incident={incident} stages={view.stages} />}
       <EventHealthPanel incident={incident} />
-      <GraphTile incidentId={incident.incident_id} />
       <div className="incident-grid">
-        <WhoIsInvolved incident={incident} />
+        <GraphTile incidentId={incident.incident_id} />
         <section className="panel">
           <h3>{findingTitle(view.findings.find((f) => f.finding_id === view.focus_finding_id) ?? view.findings[0])}</h3>
           <BaselineChart points={view.series.points} highlight={view.series.highlight} label={measureLabel(view.series.measure)} />
         </section>
       </div>
+      <details className="panel who-details"><summary>Who is involved: the people, in numbers</summary>
+        <WhoIsInvolved incident={incident} />
+      </details>
       <h2 className="section-title">What we already checked</h2>
       <div className="auto-grid">
         {view.auto_pivots.map((p) => (

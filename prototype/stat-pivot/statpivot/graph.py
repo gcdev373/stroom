@@ -74,6 +74,7 @@ def incident_centres(incident: dict[str, Any]) -> list[str]:
         add("machine", target)
     add("user", (chain.get("account") or {}).get("user"))
     add("machine", (chain.get("spray") or {}).get("address") or (chain.get("account") or {}).get("from"))
+    add("machine", (chain.get("exfil") or {}).get("to"))
     health = incident.get("event_health") or {}
     add("system", health.get("system"))
     if not nodes:

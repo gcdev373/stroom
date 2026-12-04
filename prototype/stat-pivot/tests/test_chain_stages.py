@@ -141,3 +141,40 @@ def test_no_automatic_pivot_errors_and_every_charted_one_has_something_to_draw(c
             assert not pivot["error"], (incident["headline"], pivot["key"], pivot["error"])
             if pivot["spec"]["view"] != "table":
                 assert pivot["rows"] or pivot["overlay"], (incident["headline"], pivot["key"])
+
+
+@slow
+def test_each_stage_has_one_combined_chart_with_the_new_things_flagged(client):
+    incident_id = scan(client)["incident_id"]
+    charts = {stage: client.get(f"/api/incidents/{incident_id}/stages/{stage}").json()["chart"] for stage in STAGES}
+    assert charts["Detection"] is None                      # a single alert: its table says when, a chart would not
+    for stage in STAGES[:4]:
+        chart = charts[stage]
+        assert chart["rows"] and chart["series"] and chart["flag"] and chart["takeaway"], stage
+        assert set(chart["flag"]) <= set(chart["series"])
+        assert {row["series"] for row in chart["rows"]} == set(chart["series"])
+    # Execution: one chart over one window; the five commands never run there before are the flagged ones.
+    execution = charts["Execution"]
+    assert set(execution["flag"]) == {"certutil", "net", "powershell", "sc", "whoami"}
+    assert {"ipconfig", "nslookup", "ping", "systeminfo", "tasklist"} <= set(execution["series"]) - set(execution["flag"])
+    assert "5 command(s) had never run on srv-fin-01" in execution["takeaway"]
+    # Reconnaissance: a spike of denials in one hour against a quiet background.
+    recon = charts["Reconnaissance"]
+    assert recon["flag"] == ["denied"] and "636 of them denied" in recon["takeaway"]
+    # Exfiltration: the outside address is the flagged series, and there was none in the weeks before.
+    exfil = charts["Exfiltration"]
+    assert exfil["flag"] == ["203.0.113.200"] and "0 connections outside the estate" in exfil["takeaway"]
+    # Credential access: the new source stands out against the usual.
+    spray_chart = client.get(f"/api/incidents/{spray(client)['incident_id']}/stages/Credential access").json()["chart"]
+    assert "203.0.113.77" in spray_chart["flag"] and "Usually from 10.20.232.113" in spray_chart["takeaway"]
+    assert all(row["series"] in spray_chart["series"] for row in spray_chart["rows"])
+
+
+@slow
+def test_the_incident_graph_centres_on_everything_the_chain_is_about_including_where_data_went(client):
+    incident = scan(client)
+    graph = client.get("/api/graph", params={"incident": incident["incident_id"], "depth": 1, "cap": 30}).json()
+    centres = set(graph["centres"])
+    assert {"machine:wks-0412", "machine:srv-fin-01", "user:svc-backup", "machine:203.0.113.200"} <= centres
+    assert len(graph["nodes"]) <= 30
+    assert {n["id"] for n in graph["nodes"] if n["centre"]} == centres      # the UI draws these in full, the rest dimmed

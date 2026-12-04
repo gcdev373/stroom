@@ -75,7 +75,9 @@ label.block { display: block; margin-top: 0.5rem; }
 .story-headline { font-size: 1.45rem; margin: 0.5rem 0; line-height: 1.3; }
 .facts { margin: 0.3rem 0 0; padding-left: 1.2rem; }
 .facts li { margin: 0.2rem 0; }
-.incident-grid { display: grid; grid-template-columns: minmax(300px, 1fr) minmax(420px, 1.6fr); gap: 1rem; align-items: start; }
+.incident-grid { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(420px, 2fr); gap: 1rem; align-items: start; }
+.who-details > summary { cursor: pointer; font-weight: 600; }
+.who-details .who { border: none; padding: 0; margin: 0.4rem 0 0; }
 .contributors td, .contributors th { padding: 0.2rem 0.5rem; }
 .contributors .bar { display: inline-block; height: 0.55rem; background: var(--actual); border-radius: 2px; vertical-align: middle; max-width: 70px; }
 .actor-stats { margin: 0.5rem 0 0; padding-left: 1.2rem; }

@@ -16,6 +16,7 @@ from typing import Any
 from statpivot.autopivot import AutoStep, _span_hours, count_rows_takeaway, run_steps
 from statpivot.chain import STAGE_ORDER
 from statpivot.mock_engine import spec
+from statpivot.stagecharts import stage_chart
 
 WHY = {
     "Reconnaissance": "A source that suddenly touches many ports or hosts is mapping what is listening. Ordinary "
@@ -221,6 +222,7 @@ def stage_view(store, incident: dict[str, Any], stage: str, finding: dict[str, A
         "saw": saw, "looked_for": None if seen else LOOKED_FOR[stage],
         "checked": None if seen else f"The statistics did not flag this stage. These checks look at {_check_subject(stage, subjects)} "
                                      "directly, so a quiet result here is evidence that it did not happen, not a gap.",
+        "chart": stage_chart(store, stage, subjects, incident),
         "pivots": pivots, "events": events, "finding_id": listing[stage]["finding_id"],
         "index": STAGE_ORDER.index(stage),
     }

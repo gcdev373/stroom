@@ -7,14 +7,18 @@ import { COLOUR, KIND_NAME, REL_NAME } from './graphKinds';
 import { initialLayout, settle, type LayoutNode } from './layout';
 import type { Graph, GraphNode } from './types';
 
-const W = 900, H = 560;
-const radius = (n: GraphNode) => (n.centre ? 15 : 7) + Math.min(Math.log10((n.events ?? 0) + 10) * 1.6, 7);
+const radius = (n: GraphNode, compact: boolean) =>
+  ((n.centre ? 15 : 7) + Math.min(Math.log10((n.events ?? 0) + 10) * 1.6, 7)) * (compact ? 0.8 : 1);
 const label = (name: string) => (name.length > 22 ? `${name.slice(0, 21)}…` : name);
 
-export function GraphView({ graph, selected, onSelect, onOpen }: {
-  graph: Graph; selected: string | null;
+export function GraphView({ graph, selected, onSelect, onOpen, compact = false }: {
+  graph: Graph; selected: string | null; compact?: boolean;
   onSelect: (node: GraphNode | null) => void; onOpen: (node: GraphNode) => void;
 }) {
+  const W = compact ? 380 : 900, H = compact ? 380 : 560;
+  // Whatever the incident is about is drawn in full; everything else is context and is dimmed.
+  const involved = useMemo(() => new Set(graph.nodes.filter((n) => n.centre).map((n) => n.id)), [graph]);
+  const dimming = involved.size > 0;
   const [, redraw] = useState(0);
   const layout = useRef<Map<string, LayoutNode>>(new Map());
   const [view, setView] = useState({ x: 0, y: 0, k: 1 });
@@ -33,7 +37,7 @@ export function GraphView({ graph, selected, onSelect, onOpen }: {
     layout.current = new Map(nodes.map((n) => [n.id, n]));
     setView({ x: 0, y: 0, k: 1 });
     redraw((v) => v + 1);
-  }, [graph, strength]);
+  }, [graph, strength, W, H]);
 
   const point = (e: React.PointerEvent) => {
     const box = svg.current!.getBoundingClientRect();
@@ -69,26 +73,29 @@ export function GraphView({ graph, selected, onSelect, onOpen }: {
           return (
             <line key={`${e.rel}|${e.source}|${e.target}`} x1={a.x} y1={a.y} x2={b.x} y2={b.y} strokeWidth={0.8 + s * 2.6}
               stroke={e.recent ? '#d9534f' : lit ? '#2f6fb0' : '#aab3bd'} strokeDasharray={e.recent ? '5 3' : undefined}
-              opacity={selected && !lit ? 0.25 : 0.85}>
+              opacity={selected && !lit ? 0.2 : dimming && !involved.has(e.source) && !involved.has(e.target) ? 0.3 : 0.85}>
               <title>{`${REL_NAME[e.rel] ?? e.rel}: ${e.events.toLocaleString()} events${e.recent ? ' (new recently)' : ''}`}</title>
             </line>
           );
         })}
         {graph.nodes.map((n) => <NodeShape key={n.id} node={n} at={pos(n.id)} selected={selected === n.id}
+          context={dimming && !involved.has(n.id)} compact={compact}
           onDown={(e) => down(e, n.id)} onSelect={onSelect} onOpen={onOpen} />)}
       </g>
     </svg>
   );
 }
 
-function NodeShape({ node: n, at, selected, onDown, onSelect, onOpen }: {
-  node: GraphNode; at: LayoutNode | undefined; selected: boolean; onDown: (e: React.PointerEvent) => void;
+function NodeShape({ node: n, at, selected, context, compact, onDown, onSelect, onOpen }: {
+  node: GraphNode; at: LayoutNode | undefined; selected: boolean; context: boolean; compact: boolean;
+  onDown: (e: React.PointerEvent) => void;
   onSelect: (n: GraphNode) => void; onOpen: (n: GraphNode) => void;
 }) {
   if (!at) return null;
-  const r = radius(n);
+  const r = radius(n, compact);
   return (
     <g transform={`translate(${at.x} ${at.y})`} className="gnode" tabIndex={0} onPointerDown={onDown}
+      opacity={context && !selected ? 0.45 : 1}
       onClick={(e) => { e.stopPropagation(); onSelect(n); }} onDoubleClick={(e) => { e.stopPropagation(); onOpen(n); }}
       onKeyDown={(e) => { if (e.key === 'Enter') onOpen(n); if (e.key === ' ') { e.preventDefault(); onSelect(n); } }}>
       {n.open_incidents > 0 && <circle r={r + 5} fill="none" stroke="#d9534f" strokeWidth={2.5} />}
@@ -96,8 +103,8 @@ function NodeShape({ node: n, at, selected, onDown, onSelect, onOpen }: {
       {n.kind === 'group'
         ? <rect x={-r} y={-r} width={r * 2} height={r * 2} rx={5} fill={COLOUR.group} stroke={selected ? '#111' : 'none'} strokeWidth={2} />
         : <circle r={r} fill={COLOUR[n.kind] ?? '#888'} stroke={selected ? '#111' : n.hub ? '#fff' : 'none'} strokeWidth={selected ? 2.5 : 1} opacity={n.hub ? 0.8 : 1} />}
-      <text y={r + 12} textAnchor="middle" className="glabel">{label(n.name)}</text>
-      <title>{`${KIND_NAME[n.kind] ?? n.kind} ${n.name}${n.hub ? ' (hub: shown, not expanded)' : ''}`}</title>
+      {(!compact || !context || selected) && <text y={r + 12} textAnchor="middle" className="glabel">{label(n.name)}</text>}
+      <title>{`${KIND_NAME[n.kind] ?? n.kind} ${n.name}${n.hub ? ' (hub: shown, not expanded)' : ''}${context ? ' · context, not part of the incident' : ''}`}</title>
     </g>
   );
 }

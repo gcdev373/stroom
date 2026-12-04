@@ -328,7 +328,13 @@ export interface StageSummary {
   stage: string; seen: boolean; time: string | null; what: string | null; finding_id: string | null; selectable: boolean;
 }
 
+export interface StageChart {
+  title: string; grain: 'hour' | 'day'; rows: { bucket: string; series: string; value: number }[];
+  series: string[]; flag: string[]; flag_label: string; takeaway: string; description: string;
+}
+
 export interface StageView {
+  chart: StageChart | null;
   stage: string; seen: boolean; time: string | null; why: string; saw: string | null; looked_for: string | null;
   checked: string | null; pivots: AutoPivot[]; finding_id: string | null; index: number;
   events: { event_time: string; system: string; action: string; type_id: string | null; user_id: string | null;

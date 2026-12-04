@@ -2,7 +2,7 @@
 // (each with a one-line takeaway and a chart), and a few raw events. Stages with nothing to look at are not selectable.
 import { useEffect, useState } from 'react';
 import { api } from './api';
-import { StepChart } from './charts';
+import { StageChart } from './StageChart';
 import { when } from './format';
 import type { Incident, StageSummary, StageView } from './types';
 
@@ -12,16 +12,28 @@ function Evidence({ stage }: { stage: StageView }) {
       <p className="why">{stage.why}</p>
       {stage.saw && <p className="saw"><strong>What we saw:</strong> {stage.saw}</p>}
       {stage.checked && <p className="muted" role="note"><strong>Looked for: {stage.looked_for}.</strong> {stage.checked}</p>}
-      <div className="auto-grid">
-        {stage.pivots.map((p) => (
-          <article key={p.key} className="panel auto-pivot">
-            <h4>{p.title}</h4>
-            {p.error ? <p className="error-text">{p.error}</p> : <p className="takeaway">{p.takeaway}</p>}
-            {!p.error && p.rows.length > 0 && <StepChart columns={p.columns} rows={p.rows} view={p.spec.view} />}
-            <p className="muted small">{p.description}</p>
-          </article>
-        ))}
-      </div>
+      {stage.chart && <StageChart chart={stage.chart} />}
+      {/* The detail behind the chart: each check as a table, for the analyst who wants the numbers. */}
+      <details open={!stage.chart}>
+        <summary>The checks behind this ({stage.pivots.length})</summary>
+        <div className="auto-grid">
+          {stage.pivots.map((p) => (
+            <article key={p.key} className="panel auto-pivot">
+              <h4>{p.title}</h4>
+              {p.error ? <p className="error-text">{p.error}</p> : <p className="takeaway">{p.takeaway}</p>}
+              {!p.error && p.rows.length > 0 && (
+                <div className="table-wrap"><table>
+                  <thead><tr>{p.columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
+                  <tbody>{p.rows.slice(0, 10).map((row, i) => (
+                    <tr key={i}>{p.columns.map((c) => <td key={c}>{c === 'bucket' ? when(String(row[c])) : String(row[c] ?? '∅')}</td>)}</tr>
+                  ))}</tbody>
+                </table></div>
+              )}
+              <p className="muted small">{p.description}</p>
+            </article>
+          ))}
+        </div>
+      </details>
       {stage.events.length > 0 && (
         <details open={stage.events.length <= 8}>
           <summary>{stage.events.length} of the events behind this stage</summary>
