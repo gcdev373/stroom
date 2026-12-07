@@ -25,6 +25,7 @@ export interface ScopeState {
   edit: (change: () => void) => void;
   setLevel: (level: string) => void;
   setDays: (days: number[]) => void;
+  setHours: (hours: [number, number] | null) => void;
 }
 
 export function useScope(sessionId: string): ScopeState {
@@ -100,7 +101,7 @@ export function useScope(sessionId: string): ScopeState {
   }, [key, sessionId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return {
-    options, error, dimensions, ticked, scope, window, level, days, hours, result, pending, setLevel, setDays,
+    options, error, dimensions, ticked, scope, window, level, days, hours, result, pending, setLevel, setDays, setHours,
     tick: (column, on) => { touched.current = true; setCustom(false); setTicked(on ? [...ticked, column] : ticked.filter((c) => c !== column)); },
     preset: (index) => { if (options) { touched.current = true; adopt(options, index); } },
     setWindow: (w) => { touched.current = true; setCustom(false); setWindowName(w); },

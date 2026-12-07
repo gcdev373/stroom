@@ -56,13 +56,14 @@ export function ScopeBoxes({ s }: { s: ScopeState }) {
 }
 
 /** The level, window and days a rule would record, with a note on what the default is and a preview. */
-export function LevelEditor({ s }: { s: ScopeState }) {
+export function LevelEditor({ s }: { s: ScopeState & { decision?: string } }) {
   const { result, options } = s;
   if (!result || !options) return null;
   const margin = Math.round(options.margin * 100);
   const pv = result.preview;
   return (
     <div className="recording">
+      <h4>{s.decision === '' ? 'If you record a benign outcome, it applies' : 'It applies'}</h4>
       {!result.covers_incident && (
         <p className="small warn">This is only {(result.share * 100).toFixed(0)}% of the incident's activity, so a re-trawl
           would not treat the incident as covered by it.</p>
@@ -86,13 +87,32 @@ export function LevelEditor({ s }: { s: ScopeState }) {
         : result.level_kind === 'floor'
         ? `Default level: the lowest volume seen (${result.observed_per_day.toLocaleString()}) less ${margin}%.`
         : `Default level: the busiest day seen here (${result.observed_per_day} ${result.unit}) plus ${margin}%.`}
-        {' '}Applies on{' '}
+      </p>
+      <div className="when-days">
+        <strong>Days:</strong>{' '}
         {DAYS.map((d, i) => (
           <label key={d} className="day"><input type="checkbox" checked={s.days.includes(i + 1)} onChange={(e) =>
             s.edit(() => s.setDays(e.target.checked ? [...s.days, i + 1].sort() : s.days.filter((x) => x !== i + 1)))} />{d}</label>
         ))}
-        {s.hours && <> between {String(s.hours[0]).padStart(2, '0')}:00 and {String(s.hours[1]).padStart(2, '0')}:59</>}
-      </p>
+        <button type="button" className="link" onClick={() => s.edit(() => s.setDays([1, 2, 3, 4, 5]))}>working days</button>{' '}
+        <button type="button" className="link" onClick={() => s.edit(() => s.setDays([]))}>every day</button>
+        <span className="muted small"> (none ticked means every day)</span>
+      </div>
+      <div className="when-hours">
+        <strong>Hours:</strong>{' '}
+        <label className="day"><input type="checkbox" checked={!s.hours} onChange={(e) =>
+          s.edit(() => s.setHours(e.target.checked ? null : [8, 17]))} />any hour</label>
+        {s.hours && (
+          <>
+            from <input type="number" min={0} max={23} aria-label="From hour" value={s.hours[0]}
+              onChange={(e) => s.edit(() => s.setHours([Math.min(23, Math.max(0, Number(e.target.value))), s.hours![1]]))} />:00
+            to <input type="number" min={0} max={23} aria-label="To hour" value={s.hours[1]}
+              onChange={(e) => s.edit(() => s.setHours([s.hours![0], Math.min(23, Math.max(0, Number(e.target.value)))]))} />:59{' '}
+            <button type="button" className="link" onClick={() => s.edit(() => s.setHours(options.working_hours.hours as [number, number]))}>
+              working hours</button>
+          </>
+        )}
+      </div>
       {pv && (
         <p className="muted small">{pv.feed
           ? `Over the previous ${pv.days} days the feed was like this ${pv.events} time(s) inside this window, on ${pv.active_days} day(s)${pv.days_over_level > 0 ? `; ${pv.days_over_level} of them went beyond this level: consider changing it.` : '.'}`

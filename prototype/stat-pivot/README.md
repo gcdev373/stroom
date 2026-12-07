@@ -29,7 +29,7 @@ Nothing here is wired into the Gradle build.
 cd prototype/stat-pivot
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m statpivot build          # entity map + 6 weeks of synthetic events + trawl (~10 s)
-.venv/bin/python -m pytest -q                # 193 tests, ~8 min
+.venv/bin/python -m pytest -q                # 194 tests, ~8 min
 
 (cd ui && npm ci && npm run build)            # builds ui/dist, served by the backend
 .venv/bin/python -m statpivot serve           # http://127.0.0.1:8765 (loopback only by default)
@@ -269,6 +269,12 @@ sentences say "against any application". A scope can name any combination of dim
 * **Data quality** is recorded against the ticked feed (or, with none ticked, the one named in the text box, which
   starts as the finding's own feed); it needs a feed one way or the other.
 * **Not sure** records nothing and keeps the incident open. None of the three needs a scope.
+
+**Days and hours.** The level, days and hours a benign rule records are shown as soon as the panel opens (before an
+outcome is chosen) and edited there: tick the days ("working days" / "every day" shortcuts, none ticked = every day) and
+set the hours from-to or "any hour". The default is the working days and hours (`working_hours` in the curation file,
+Mon-Fri 08:00-17:59) wherever the activity happened in them, for applications and servers as well as people; otherwise
+the observed hours for people's behaviour and any time for a server or application.
 
 **The button says what it is waiting for.** "Record decision" is never silently disabled: beside it is the one thing
 missing (choose what to record, tick at least one thing, name the feed, say why in your own words with a count of the

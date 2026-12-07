@@ -111,3 +111,13 @@ def test_a_new_normal_needs_a_scope_and_a_level_and_does_not_wipe_history(tmp_pa
     known, exclusions = state.trawl_inputs()
     assert known == [] and exclusions == []                 # unlike a baseline reset, it removes no history
     assert [r["rule_id"] for r in state.new_normal_rules()] == [rule["rule_id"]]
+
+
+def test_working_days_and_hours_are_the_default_wherever_the_activity_was_in_them():
+    from statpivot.newnormal import default_window
+
+    inside = {"working_hours": {"covers": 0.95}}
+    outside = {"working_hours": {"covers": 0.1}}
+    app, person = [{"column": "system", "value": "Payroll"}], [{"column": "user_id", "value": "u1"}]
+    assert default_window(app, inside) == "working_hours" and default_window(person, inside) == "working_hours"
+    assert default_window(app, outside) == "all" and default_window(person, outside) == "observed"

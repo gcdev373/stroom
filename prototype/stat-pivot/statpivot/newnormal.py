@@ -91,11 +91,11 @@ def window_options(rows: list[dict[str, Any]], items: list[dict[str, str]],
 
 
 def default_window(items: list[dict[str, str]], options: dict[str, dict[str, Any]]) -> str:
-    """Working hours for people's behaviour that happened in working hours; the observed hours if it did not (the
-    analyst is asked about that); all times for servers and applications."""
-    if not is_people_scope(items):
-        return "all"
-    return "working_hours" if options["working_hours"]["covers"] >= 0.8 else "observed"
+    """Working days and hours when the activity happened in them; otherwise the observed hours for people's behaviour
+    (the analyst is asked about that) and all times for servers and applications."""
+    if options["working_hours"]["covers"] >= 0.8:
+        return "working_hours"                  # the default for everything that happened in working days and hours
+    return "observed" if is_people_scope(items) else "all"
 
 
 def preview(con: duckdb.DuckDBPyConnection, items: list[dict[str, str]], weekdays: list[int] | None,

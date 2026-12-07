@@ -47,8 +47,9 @@ export function Outcomes({ sessionId, options, decision, scope, feed, disabled, 
   };
 
   return (
-    <fieldset className="rule outcomes">
-      <legend>What do you want to record?</legend>
+    <fieldset className={`rule outcomes ${decision === '' ? 'needs-choice' : ''}`}>
+      <legend>What do you want to record? (required)</legend>
+      {decision === '' && <p className="choose-prompt" role="status">Nothing is selected yet. Choose one of these to continue.</p>}
       <div className="candidates" role="radiogroup" aria-label="Outcome">
         {keys.map((k) => {
           const on = decision === k;

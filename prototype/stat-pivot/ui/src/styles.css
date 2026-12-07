@@ -147,3 +147,22 @@ nav.top .muted { color: #9aa6b4; }
 .outcomes .warn { color: #8a5a00; }
 
 .rules-hover li.note { border-left: 3px solid #c98a00; padding-left: 0.4rem; margin-left: -0.5rem; }
+
+/* The decision panel: the tick boxes, the outcome list and the level editor share one look. */
+.scope .dimensions { display: flex; flex-wrap: wrap; gap: 0.3rem 1.2rem; margin: 0.4rem 0; }
+.scope .dimension, .new-normal .dimension { display: flex; gap: 0.4rem; align-items: baseline; margin: 0; }
+.scope .dimension input, .outcomes input[type='radio'] { flex: none; margin-top: 0.2rem; }
+.outcomes .candidates { display: grid; gap: 0.4rem; margin: 0.5rem 0; }
+.outcomes .candidates label { display: flex; gap: 0.6rem; align-items: flex-start; padding: 0.5rem 0.7rem; border: 1px solid var(--line); border-radius: 5px; cursor: pointer; }
+.outcomes .candidates label.chosen { border-color: var(--accent); background: #f1f6fd; box-shadow: 0 0 0 1px var(--accent); }
+.outcomes .candidates label > span { flex: 1; }
+.outcomes .tolerates, .scope .tolerates { display: block; margin-top: 0.25rem; padding: 0.3rem 0.5rem; background: #f4f7fb; border-radius: 4px; }
+.outcomes.needs-choice { border-color: #c98a00; box-shadow: 0 0 0 2px #fbe7b8; }
+.choose-prompt { margin: 0.3rem 0; padding: 0.45rem 0.7rem; background: #fff8e6; border-left: 4px solid #c98a00; font-weight: 600; }
+.why-not { margin-left: 0.7rem; color: #8a5a00; font-weight: 600; }
+.decision .recording { margin-top: 0.8rem; padding: 0.6rem 0.8rem; border: 1px solid var(--accent); border-radius: 5px; background: #f6f9fd; }
+.decision .recording h4 { margin: 0 0 0.4rem; }
+.decision .recording .day { margin-right: 0.5rem; white-space: nowrap; }
+.decision .recording .when-days, .decision .recording .when-hours { margin: 0.35rem 0; }
+.decision .recording input[type='number'] { width: 4rem; }
+.decision .warn { color: #8a5a00; }

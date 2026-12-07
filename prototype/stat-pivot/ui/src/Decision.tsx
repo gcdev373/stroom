@@ -34,7 +34,7 @@ export function DecisionPanel({ sessionId, finding, options, onDecided }: {
 
   // What stops the button, in words: it is never silently disabled.
   const reason = recorded ? null
-    : !decision ? 'Choose what to record.'
+    : !decision ? 'Choose what you want to record above: nothing is selected yet.'
     : benign && scope.scope.length === 0 ? 'Tick at least one thing the decision applies to.'
     : benign && (scope.pending || !scope.result) ? 'Working out what that would record…'
     : benign && decision !== 'benign_one_off' && !(Number(scope.level) > 0) ? 'Give the level that is still normal.'
@@ -98,7 +98,9 @@ export function DecisionPanel({ sessionId, finding, options, onDecided }: {
       <ScopeBoxes s={scope} />
       <Outcomes sessionId={sessionId} options={options} decision={decision} scope={scope} feed={feed} disabled={recorded}
         onChoose={setDecision} />
-      {benign && scope.result && !problem && decision !== 'benign_one_off' && <LevelEditor s={scope} />}
+      {scope.result && !problem && decision !== 'benign_one_off' && (!decision || benign) && (
+        <LevelEditor s={{ ...scope, decision }} />
+      )}
       {decision === 'data_quality' && !tickedFeed && (
         <label>Which feed was the problem on?<input value={feed} onChange={(e) => setFeed(e.target.value)} /></label>
       )}
@@ -116,7 +118,7 @@ export function DecisionPanel({ sessionId, finding, options, onDecided }: {
         settings, but only you know the reason, so it does not write this.</p>
       {error && <p className="error-text" role="alert">{error}</p>}
       <button onClick={save} disabled={busy || recorded || !!reason}>{recorded ? 'Decision recorded' : 'Record decision'}</button>
-      {reason && <span className="muted small"> {reason}</span>}
+      {reason && <span className="why-not" role="status"> {reason}</span>}
     </section>
   );
 }
