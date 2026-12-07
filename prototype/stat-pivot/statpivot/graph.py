@@ -26,10 +26,33 @@ TOP_K = 8                  # per node and relationship kind, the strongest edges
 MIN_SHARE = 0.25           # ... and any edge that is at least this share of one end's activity of that kind
 DEFAULT_CAP = 60
 MAX_CAP = 150
+EXPAND_PER = 15            # a click on a node adds at most this many of its neighbours
+MAX_EXPANDED = 12          # ... and at most this many nodes can be expanded at once
 MAX_DEPTH = 2
 COLLAPSE_MIN = 6           # this many leaves of one kind on one node become one "N users" node
 FINDING_KIND = {"user": "user", "host": "machine", "address": "machine", "client_ip": "machine", "device": "server",
                 "system": "system", "feed": "feed", "user_department": "department"}
+
+
+# The graph kind of each ``contrib`` column a rule's scope can name (see :mod:`statpivot.scopes`).
+COLUMN_KIND = {"user_id": "user", "client_ip": "machine", "src_host": "machine", "src_ip": "machine",
+               "department": "department", "device": "server", "system": "system", "feed": "feed"}
+
+
+def rule_nodes(rule: dict[str, Any]) -> list[str]:
+    """The graph nodes a rule is about, as ``kind:name`` ids: a scoped new normal names one or two things, every other
+    kind of rule names the entity it was recorded against."""
+    body = rule.get("body") or {}
+    nodes: list[str] = []
+    for item in body.get("scope") or []:
+        kind = COLUMN_KIND.get(item.get("column", ""))
+        if kind:
+            nodes.append(node_id(kind, str(item["value"])))
+    if not nodes and body.get("entity"):
+        node = finding_node(str(body.get("entity_dim", "")), str(body["entity"]))
+        if node:
+            nodes.append(node)
+    return nodes
 
 
 def prepare(con: duckdb.DuckDBPyConnection) -> None:
@@ -77,6 +100,9 @@ def incident_centres(incident: dict[str, Any]) -> list[str]:
     add("machine", (chain.get("exfil") or {}).get("to"))
     health = incident.get("event_health") or {}
     add("system", health.get("system"))
+    primary_ = incident.get("primary") or {}
+    if primary_.get("entity_dim") == "feed":
+        add("feed", primary_.get("entity"))
     if not nodes:
         # Systems are context for a person or a chain (they arrive as neighbours); they are the centre only when nothing
         # more specific names the incident, because a busy application would otherwise drag in its busiest users.
@@ -145,9 +171,52 @@ def _interleave(ids: list[str], weight: dict[str, float]) -> list[str]:
     return out
 
 
+def _expand(con: duckdb.DuckDBPyConnection, nodes: dict[str, dict[str, Any]],
+            edges: dict[tuple[str, str, str], dict[str, Any]], omitted: dict[str, Any], expand: list[str],
+            window_days: int | None, rels: list[str] | None) -> None:
+    """Add the neighbours of the nodes the analyst clicked, a few at a time, without moving the rest of the picture.
+
+    Same thinning as everywhere: only an edge that matters to one of its ends, the kinds interleaved, and at most
+    :data:`EXPAND_PER` new nodes per click (many similar leaves fold into one "N users" node afterwards).
+    A node that is not in the picture (it was dropped by a later change of reach or filters) is ignored.
+    """
+    for x in expand[:MAX_EXPANDED]:
+        if x not in nodes or nodes[x].get("group"):
+            continue
+        weight: dict[str, float] = {}
+        found: list[dict[str, Any]] = []
+        for e in _edges_of(con, x, window_days, rels):
+            other = _other_end(e, x)
+            if other in nodes:
+                found.append(e)                            # already drawn: just join them
+                continue
+            if not (_matters(e, x) or _matters(e, other)):
+                omitted["edges"] += 1
+                continue
+            found.append(e)
+            weight[other] = max(weight.get(other, 0.0), float(e["events"] or 0) + (1e9 if e["recent"] else 0))
+        ranked = _interleave(list(weight), weight)
+        for dropped in ranked[EXPAND_PER:]:
+            kind = split_id(dropped)[0]
+            omitted["nodes_by_kind"][kind] = omitted["nodes_by_kind"].get(kind, 0) + 1
+            key = f"{x}|{kind}"
+            omitted["by_hub"][key] = omitted["by_hub"].get(key, 0) + 1
+        for nid in ranked[:EXPAND_PER]:
+            nodes[nid] = {"id": nid, "centre": False, "depth": nodes[x]["depth"] + 1}
+        nodes[x]["expanded"] = True
+        for e in found:
+            a, b = node_id(e["a_kind"], e["a"]), node_id(e["b_kind"], e["b"])
+            if a in nodes and b in nodes:
+                edges[(e["rel"], a, b)] = e
+
+
 def neighbourhood(con: duckdb.DuckDBPyConnection, centres: list[str], depth: int = 1, cap: int = DEFAULT_CAP,
-                  window_days: int | None = None, rels: list[str] | None = None) -> dict[str, Any]:
-    """The thinned neighbourhood of one or more centres: at most ``cap`` nodes, centres always included."""
+                  window_days: int | None = None, rels: list[str] | None = None,
+                  expand: list[str] | None = None) -> dict[str, Any]:
+    """The thinned neighbourhood of one or more centres: at most ``cap`` nodes, centres always included.
+
+    ``expand`` lists nodes whose neighbours the analyst has asked to see (a click); they are added on top of ``cap``.
+    """
     cap = max(len(centres), min(cap, MAX_CAP))
     depth = max(1, min(depth, MAX_DEPTH))
     nodes: dict[str, dict[str, Any]] = {c: {"id": c, "centre": True, "depth": 0} for c in centres}
@@ -187,6 +256,8 @@ def neighbourhood(con: duckdb.DuckDBPyConnection, centres: list[str], depth: int
             if a in nodes and b in nodes:
                 edges[(e["rel"], a, b)] = e
         frontier = [n for n in ranked[:room]]
+    if expand:
+        _expand(con, nodes, edges, omitted, expand, window_days, rels)
     return finish(con, nodes, edges, omitted, centres, cap)
 
 
@@ -205,7 +276,7 @@ def _collapse(nodes: dict[str, dict[str, Any]], edges: dict[tuple[str, str, str]
     groups: dict[tuple[str, str, str], list[str]] = {}
     for rel, a, b in edges:
         for leaf, hub in ((a, b), (b, a)):
-            if not nodes[leaf]["centre"] and degree[leaf] == 1:
+            if not nodes[leaf]["centre"] and not nodes[leaf].get("expanded") and degree[leaf] == 1:
                 groups.setdefault((hub, split_id(leaf)[0], rel), []).append(leaf)
     folded: list[dict[str, Any]] = []
     for (hub, kind, rel), leaves in groups.items():
@@ -266,7 +337,7 @@ def finish(con: duckdb.DuckDBPyConnection, nodes: dict[str, dict[str, Any]], edg
                               "name": f"{g['count']} {g['of']}s", "events": g["events"], "hub": g["hub"]})
         else:
             kind, name = split_id(nid)
-            out_nodes.append({**node, "kind": kind, "name": name, **details[nid],
+            out_nodes.append({**node, "kind": kind, "name": name, "expanded": bool(node.get("expanded")), **details[nid],
                               "hub": details[nid]["degree"] > HUB_DEGREE and not node["centre"]})
     out_edges = []
     for (rel, a, b), e in edges.items():
@@ -280,11 +351,11 @@ def finish(con: duckdb.DuckDBPyConnection, nodes: dict[str, dict[str, Any]], edg
                      "one's strongest and newest connections." if left else None)}
 
 
-def badges(nodes: list[dict[str, Any]], open_by_entity: dict[str, int], normals: dict[str, int]) -> None:
-    """Mark nodes that have open incidents or recorded new normals (in place)."""
+def badges(nodes: list[dict[str, Any]], open_by_entity: dict[str, int], rules: dict[str, int]) -> None:
+    """Mark nodes that have open incidents or recorded rules (known behaviours, new normals...) in place."""
     for node in nodes:
         node["open_incidents"] = open_by_entity.get(node["id"], 0)
-        node["new_normals"] = normals.get(node["id"], 0)
+        node["rules"] = rules.get(node["id"], 0)
 
 
 

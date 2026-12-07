@@ -124,6 +124,8 @@ export interface SessionView {
 }
 
 export interface Rule {
+  /** The graph nodes (kind:name) this rule is about, so the Rules page can link to them. */
+  nodes?: string[];
   rule_id: string;
   version: number;
   kind: string;
@@ -193,7 +195,10 @@ export interface GraphNode {
   members?: string[];
   people?: number;
   open_incidents: number;
-  new_normals: number;
+  /** Active rules (known behaviours, new normals, live declarations) that are about this node. */
+  rules: number;
+  /** Its neighbours have been added to the picture by a click. */
+  expanded?: boolean;
 }
 
 export interface GraphEdge {
@@ -211,7 +216,10 @@ export interface Graph {
   note: string | null;
 }
 
+export interface EntityRule { rule_id: string; kind: string; body: Record<string, unknown>; user: string; reason: string | null }
+
 export interface EntityPage {
+  rules?: EntityRule[];
   kind: string; id: string; events: number; degree: number; first_seen: string | null; last_seen: string | null;
   relationships: { rel: string; other_kind: string; total: number;
     items: { other: string; events: number; active_days: number; first_seen: string; last_seen: string; recent: boolean }[] }[];
@@ -298,6 +306,8 @@ export interface Incident {
   evidence: Evidence;
   chain: AttackChain | null;
   event_health: EventHealth | null;
+  /** The unhealthy feed periods that overlap the incident. */
+  source_periods: HealthPeriod[];
   primary: { kind: string; entity_dim: string; entity: string; action: string; measure: string; bucket: string; grain: string; value: number; expected: number | null; score: number };
 }
 
@@ -348,6 +358,8 @@ export interface IncidentView {
   incident: Incident;
   /** The kill-chain stages of an attack chain, each with whether it was seen and whether it can be opened. */
   stages: StageSummary[] | null;
+  /** The feed gaps (silent, low or late periods) this incident is about. */
+  gaps: GapView[];
   /** The finding whose chart is shown: the one the analyst clicked, or the incident's primary finding. */
   focus_finding_id: string;
   series: Series;
@@ -363,6 +375,8 @@ export interface CategoryCard {
   category: string;
   title: string;
   description: string;
+  /** 1 = the top row of the overview, 2 = the second row. */
+  tier: number;
   open: number;
   high: number;
   degraded: number;
@@ -414,4 +428,18 @@ export interface NewSystem {
 
 export interface NewSystemBrief { system: string; first_seen: string; events: number; actions: string[]; status: string }
 
-export interface Overview { categories: CategoryCard[]; source_health: HealthPeriod[]; new_systems: NewSystemBrief[] }
+export interface GapPeriod extends HealthPeriod { incident_id: string | null }
+
+export interface DataGaps { count: number; feeds: number; periods: GapPeriod[] }
+
+export interface Overview {
+  categories: CategoryCard[]; source_health: HealthPeriod[]; new_systems: NewSystemBrief[]; data_gaps: DataGaps;
+}
+
+/** An unhealthy feed period an incident is about, with the feed's hourly series around it. */
+export interface GapView extends HealthPeriod {
+  events: number; expected_events: number; peak_delay_s: number | null; expected_delay_s: number | null;
+  series: Series;
+  /** Findings marked "cannot see" because of this gap. */
+  dependent: { count: number; items: { finding_id: string; entity: string; action: string; measure: string; kind: string; bucket: string }[] };
+}

@@ -275,16 +275,13 @@ class StateStore:
     def _rule(row: dict[str, Any]) -> dict[str, Any]:
         return {**row, "body": json.loads(row["body"])}
 
-    def normals_by_node(self) -> dict[str, int]:
-        """How many active new normals each graph node (``kind:name``) is a part of."""
-        kinds = {"user_id": "user", "client_ip": "machine", "src_host": "machine", "src_ip": "machine",
-                 "department": "department", "device": "server", "system": "system", "feed": "feed"}
+    def rules_by_node(self) -> dict[str, int]:
+        """How many active rules (known behaviours, new normals, live declarations...) each graph node is about."""
+        from statpivot.graph import rule_nodes
+
         out: dict[str, int] = {}
         for rule in self.list_rules():
-            if rule["kind"] != "new_normal":
-                continue
-            for item in rule["body"]["scope"]:
-                node = f"{kinds[item['column']]}:{item['value']}"
+            for node in rule_nodes(rule):
                 out[node] = out.get(node, 0) + 1
         return out
 

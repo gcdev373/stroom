@@ -1,7 +1,7 @@
 // The incident's neighbourhood graph as a compact tile (about a third of the page) beside the incident's chart.
 // What the incident is about is drawn in full colour; everything else is context and is dimmed. A key says so.
 // Clicking a node shows its details under the graph; "Centre on this" re-centres in place.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { GraphSide } from './GraphSide';
 import { COLOUR, KIND_NAME } from './graphKinds';
@@ -16,6 +16,8 @@ function Key({ graph }: { graph: Graph }) {
       <span><i className="ring red" />open incident</span>
       <span><i className="line" />new connection</span>
       <span><i className="faded" />faded: context, not in the incident</span>
+      <span><i className="ring green" />rule recorded</span>
+      <span>click a node to show or hide its neighbours; double-click to centre on it</span>
     </p>
   );
 }
@@ -26,12 +28,23 @@ export function GraphTile({ incidentId }: { incidentId: string }) {
   const [selected, setSelected] = useState<GraphNode | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cap, setCap] = useState(30);
+  const [expanded, setExpanded] = useState<string[]>([]);
+  const first = useRef(true);
 
+  // A different incident or centre starts afresh; expanding a node only adds to the picture (no blank flash).
+  useEffect(() => { setExpanded([]); first.current = true; }, [incidentId, centre, cap]);
   useEffect(() => {
-    setGraph(null); setSelected(null); setError(null);
-    api.graph(centre ? [centre] : [], centre ? null : incidentId, 1, cap, null, [])
-      .then(setGraph).catch((e) => setError((e as Error).message));
-  }, [incidentId, centre, cap]);
+    if (first.current) { setGraph(null); setSelected(null); }
+    setError(null);
+    const keep = first.current ? [] : expanded;
+    api.graph(centre ? [centre] : [], centre ? null : incidentId, 1, cap, null, [], keep)
+      .then((g) => { first.current = false; setGraph(g); setSelected((s) => (s ? g.nodes.find((n) => n.id === s.id) ?? null : s)); })
+      .catch((e) => setError((e as Error).message));
+  }, [incidentId, centre, cap, expanded]);
+
+  // One click selects a node and adds (or removes) its neighbours.
+  const toggle = (id: string) => setExpanded((x) => (x.includes(id) ? x.filter((y) => y !== id) : [...x, id]));
+  const pick = (n: GraphNode | null) => { setSelected(n); if (n && n.kind !== 'group') toggle(n.id); };
 
   return (
     <section className="panel graph-tile" aria-label="Who and what is connected">
@@ -44,12 +57,12 @@ export function GraphTile({ incidentId }: { incidentId: string }) {
       {!graph && !error && <p className="muted">Loading…</p>}
       {graph && (
         <>
-          <GraphView compact graph={graph} selected={selected?.id ?? null} onSelect={setSelected}
+          <GraphView compact graph={graph} selected={selected?.id ?? null} onSelect={pick}
             onOpen={(n) => n.kind !== 'group' && setCentre(n.id)} />
           <Key graph={graph} />
           <p className="muted small" role="status">{graph.nodes.length} nodes{graph.note ? `. ${graph.note}` : ''}
             {graph.note && cap < 80 && <> <button className="link" onClick={() => setCap(80)}>Show more</button></>}</p>
-          {selected && <GraphSide node={selected} onCentre={setCentre} />}
+          {selected && <GraphSide node={selected} onCentre={setCentre} onExpand={toggle} />}
         </>
       )}
     </section>

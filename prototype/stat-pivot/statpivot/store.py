@@ -24,6 +24,8 @@ TABLES = ["events", "stats", "findings", "source_health", "peer_groups", "new_va
           "finding_incident", "new_systems", "contrib", "relationships",
           "entities"]
 MAX_ROWS = 4000
+TIER_SHOWN = {1: 5, 2: 3}        # incidents shown on an overview tile: the top row shows five, the second row three
+EVAL_DAYS = 14                   # data-source gaps older than this have no findings (see TrawlSettings.eval_days)
 
 
 def _jsonable(value: Any) -> Any:
@@ -51,7 +53,7 @@ class Store:
         # Findings closed by an analyst's decision (set by the service from the state store). A closure stops
         # holding when its finding exceeds the declared level, so a bigger event still shows.
         self.closed_provider: Callable[[], set[str]] = lambda: set()
-        self.normals_provider: Callable[[], dict[str, int]] = lambda: {}
+        self.rules_provider: Callable[[], dict[str, int]] = lambda: {}
         self.reload()
 
     def reload(self) -> None:
@@ -163,24 +165,29 @@ class Store:
         cards = []
         for key, meta in self.entity_map.categories.items():
             items = self.list_incidents(category=key, limit=500)
+            tier = int(meta.get("tier", 1))
+            shown = TIER_SHOWN.get(tier, 3)
             cards.append({"category": key, "title": meta.get("title", key), "description": meta.get("description", ""),
-                          "open": len(items), "high": sum(1 for i in items if i["concern_level"] >= 4),
+                          "tier": tier, "open": len(items), "high": sum(1 for i in items if i["concern_level"] >= 4),
                           "degraded": sum(1 for i in items if i["source_degraded"]),
                           "top": [{k: i[k] for k in ("incident_id", "headline", "concern_level", "concern_score",
                                                       "source_degraded", "actor", "shape", "finding_count")}
-                                  for i in items[:3]]})
-        cards.sort(key=lambda c: (-c["high"], -c["open"], c["category"]))
+                                  for i in items[:shown]]})
+        cards.sort(key=lambda c: (c["tier"], -c["high"], -c["open"], c["category"]))
+        gaps = self.health_periods(recent_only=True)
         return {"categories": cards, "source_health": self.health_summary(),
+                "data_gaps": {"count": len(gaps), "feeds": len({p["feed"] for p in gaps}), "periods": gaps[:TIER_SHOWN[2]]},
                 "new_systems": [{"system": s["system"], "first_seen": s["first_seen"], "events": s["events"],
                                  "actions": [a["action"] for a in s["actions"]], "status": s["status"]}
                                 for s in self.new_systems() if s["status"] == "new"]}
 
-    def graph(self, centres: list[str], depth: int, cap: int, days: int | None, rels: list[str] | None) -> dict[str, Any]:
+    def graph(self, centres: list[str], depth: int, cap: int, days: int | None, rels: list[str] | None,
+              expand: list[str] | None = None) -> dict[str, Any]:
         """The thinned neighbourhood of some centres, with badges for open incidents and recorded new normals."""
         from statpivot import graph as g
 
         with self.cursor() as con:
-            result = g.neighbourhood(con, centres, depth=depth, cap=cap, window_days=days, rels=rels)
+            result = g.neighbourhood(con, centres, depth=depth, cap=cap, window_days=days, rels=rels, expand=expand)
         return self._badged(result)
 
     def estate(self) -> dict[str, Any]:
@@ -197,7 +204,7 @@ class Store:
         for incident in self.list_incidents(limit=500):
             for nid in g.incident_centres(incident):
                 open_by[nid] = open_by.get(nid, 0) + 1
-        g.badges(result["nodes"], open_by, self.normals_provider())
+        g.badges(result["nodes"], open_by, self.rules_provider())
         return result
 
     def entities(self, query: str, kind: str | None, limit: int = 20) -> list[dict[str, Any]]:
@@ -234,6 +241,50 @@ class Store:
         incidents = [{k: i[k] for k in ("incident_id", "headline", "concern_level", "category")}
                      for i in self.list_incidents(limit=500) if node in incident_centres(i)]
         return {**row[0], "relationships": list(grouped.values()), "incidents": incidents}
+
+    def new_system(self, name: str) -> dict[str, Any] | None:
+        """One new system with its profile."""
+        return next((s for s in self.new_systems() if s["system"] == name), None)
+
+    def health_periods(self, recent_only: bool = False) -> list[dict[str, Any]]:
+        """Unhealthy feed periods, newest first, each with the incident page that investigates it (if there is one).
+
+        ``recent_only`` keeps those inside the evaluation window, which are the ones the trawler raised findings for.
+        """
+        periods = self.health_summary()
+        if recent_only:
+            last = datetime.fromisoformat(self.data_bounds()["end"]).replace(hour=0, minute=0, second=0, microsecond=0)
+            cutoff = last - timedelta(days=EVAL_DAYS - 1)
+            periods = [p for p in periods if datetime.fromisoformat(p["end"]) > cutoff]
+        about = {"latency": ("late",), "drop": ("silent", "low")}
+        links: dict[tuple[str, str], str] = {}
+        for incident in self.list_incidents(category="data_source", include_suppressed=True, limit=500):
+            for period in incident.get("source_periods") or []:
+                if period["status"] in about.get(incident["primary"]["kind"], ()) and period["feed"] == incident["primary"]["entity"]:
+                    links.setdefault((period["feed"], period["start"]), incident["incident_id"])
+        out = [{**p, "incident_id": links.get((p["feed"], p["start"]))} for p in periods]
+        out.sort(key=lambda p: p["start"], reverse=True)
+        return out
+
+    def findings_blinded_by(self, period: dict[str, Any], limit: int = 8) -> dict[str, Any]:
+        """Findings marked "cannot see" because of a feed gap: how many, and the strongest few. A finding about the feed
+        itself is the gap, not something it blinds."""
+        rows = self.query("""
+            SELECT finding_id, entity_dim, entity, action, measure, kind, bucket FROM findings
+            WHERE source_health = 'degraded' AND degraded_feeds LIKE ? AND entity_dim <> 'feed'
+              AND bucket < ?::TIMESTAMP
+              AND bucket + CASE WHEN grain = 'day' THEN INTERVAL 1 DAY ELSE INTERVAL 1 HOUR END > ?::TIMESTAMP
+            ORDER BY score DESC""", [f"%{period['feed']}:%", period["end"], period["start"]])
+        return {"count": len(rows), "items": rows[:limit]}
+
+    def period_series(self, period: dict[str, Any]) -> dict[str, Any]:
+        """The feed's hourly series around an unhealthy period, with its learned normal: events, or receipt delay if late."""
+        measure = "receipt_delay_s" if period["status"] == "late" else "count"
+        start, end = datetime.fromisoformat(period["start"]), datetime.fromisoformat(period["end"])
+        points = self.series("feed", period["feed"], "*", measure, "hour", start - timedelta(hours=36),
+                             end + timedelta(hours=12))
+        return {"entity_dim": "feed", "entity": period["feed"], "action": "*", "measure": measure, "grain": "hour",
+                "highlight": period["start"], "points": points}
 
     def new_systems(self) -> list[dict[str, Any]]:
         """Systems first seen recently, newest first, each with its profile."""

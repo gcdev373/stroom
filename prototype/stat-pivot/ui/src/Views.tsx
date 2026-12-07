@@ -67,8 +67,11 @@ export function Rules() {
             <tr key={r.rule_id} className={r.status}>
               <td>{r.rule_id} v{r.version}</td>
               <td>{r.kind.replace('_', ' ')}</td>
-              <td>{String(r.body.entity_dim)}={String(r.body.entity)}{r.body.action ? ` · ${String(r.body.action)}` : ''}
-                {r.body.measure ? ` · ${String(r.body.measure)}` : ''}</td>
+              <td>{(r.nodes ?? []).length > 0
+                ? (r.nodes ?? []).map((n, i) => (
+                  <span key={n}>{i > 0 ? ' on ' : ''}<a href={`#/graph/${encodeURIComponent(n)}`} title="Show it in the graph">{n.split(':').slice(1).join(':')}</a></span>))
+                : <>{String(r.body.entity_dim)}={String(r.body.entity)}</>}
+                {r.body.action ? ` · ${String(r.body.action)}` : ''}{r.body.measure ? ` · ${String(r.body.measure)}` : ''}</td>
               <td>{r.body.ceiling !== undefined ? num(Number(r.body.ceiling)) : '-'}</td>
               <td>{r.kind === 'new_normal'
                 ? `${scopeText(r)} · up to ${num(Number(r.body.level))}/day${r.body.hours ? ` · ${String((r.body.hours as number[])[0]).padStart(2, '0')}:00-${String((r.body.hours as number[])[1]).padStart(2, '0')}:59` : ''}${Array.isArray(r.body.weekdays) ? ` · ${(r.body.weekdays as number[]).map((d) => 'MTWTFSS'[d - 1]).join('')}` : ''} · until ${when(String(r.body.expires))}`

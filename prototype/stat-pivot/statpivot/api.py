@@ -161,7 +161,7 @@ def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = N
 
     @app.get("/api/source-health")
     def source_health() -> dict[str, Any]:
-        return {"periods": service.store.health_summary(), "hourly": service.store.source_health()}
+        return {"periods": service.store.health_periods(), "hourly": service.store.source_health()}
 
     @app.post("/api/sessions")
     def open_session(body: OpenSession, user: str = Depends(current_user)) -> dict[str, Any]:
@@ -193,8 +193,8 @@ def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = N
 
     @app.get("/api/graph")
     def graph(centre: list[str] | None = Query(default=None), incident: str | None = None, depth: int = 1,
-              cap: int = 60, days: int | None = None,
-              rels: list[str] | None = Query(default=None)) -> dict[str, Any]:
+              cap: int = 60, days: int | None = None, rels: list[str] | None = Query(default=None),
+              expand: list[str] | None = Query(default=None)) -> dict[str, Any]:
         """A neighbourhood: of the given nodes (``kind:name``) or of everything an incident is about."""
         from statpivot.graph import incident_centres
 
@@ -206,7 +206,7 @@ def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = N
             centres += [c for c in incident_centres(found) if c not in centres]
         if not centres:
             raise HTTPException(422, "Give a centre (kind:name) or an incident")
-        return service.store.graph(centres, depth, cap, days, rels)
+        return service.store.graph(centres, depth, cap, days, rels, expand)
 
     @app.get("/api/graph/estate")
     def graph_estate() -> dict[str, Any]:
@@ -218,9 +218,15 @@ def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = N
 
     @app.get("/api/entities/{kind}/{name:path}")
     def entity(kind: str, name: str) -> dict[str, Any]:
+        from statpivot.graph import rule_nodes
+
         found = service.store.entity(kind, name)
         if not found:
             raise NotFound(f"No {kind} named {name}")
+        # The known behaviours, new normals and declarations recorded about this entity (or a scope that includes it).
+        node = f"{kind}:{name}"
+        found["rules"] = [{k: r[k] for k in ("rule_id", "kind", "body", "user", "reason")}
+                          for r in service.state.list_rules() if node in rule_nodes(r)]
         return found
 
     @app.get("/api/closed")
@@ -237,13 +243,23 @@ def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = N
     def new_systems() -> list[dict[str, Any]]:
         return service.store.new_systems()
 
+    @app.get("/api/new-systems/{system}")
+    def new_system(system: str) -> dict[str, Any]:
+        found = service.store.new_system(system)
+        if not found:
+            raise NotFound(f"'{system}' is not a new system")
+        return found
+
     @app.post("/api/new-systems/{system}/live")
     def mark_live(system: str, body: MarkLive, user: str = Depends(current_user)) -> dict[str, Any]:
         return service.mark_live(system, user, body.rationale, body.start, body.expected_actions)
 
     @app.get("/api/rules")
     def rules(include_revoked: bool = False) -> list[dict[str, Any]]:
-        return service.state.list_rules(include_revoked=include_revoked)
+        from statpivot.graph import rule_nodes
+
+        # Each rule says which entities of the graph it is about, so the Rules page can link to them.
+        return [{**rule, "nodes": rule_nodes(rule)} for rule in service.state.list_rules(include_revoked=include_revoked)]
 
     @app.get("/api/rules/{rule_id}/history")
     def rule_history(rule_id: str) -> list[dict[str, Any]]:

@@ -6,7 +6,11 @@ import { when } from './format';
 import { KIND_NAME, REL_NAME } from './graphKinds';
 import type { EntityPage, GraphNode } from './types';
 
-export function GraphSide({ node, onCentre }: { node: GraphNode; onCentre: (id: string) => void }) {
+export function GraphSide({ node, onCentre, onExpand }: {
+  node: GraphNode; onCentre: (id: string) => void;
+  /** Show or hide this node's neighbours in the picture (a click on the node does the same). */
+  onExpand?: (id: string) => void;
+}) {
   const [page, setPage] = useState<EntityPage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const plain = node.kind !== 'group';
@@ -32,9 +36,20 @@ export function GraphSide({ node, onCentre }: { node: GraphNode; onCentre: (id: 
         <>
           {node.events !== undefined && <p className="small">{node.events.toLocaleString()} events
             {node.first_seen ? ` · first seen ${when(node.first_seen)}` : ''}</p>}
-          <p><button onClick={() => onCentre(node.id)}>Centre on this</button></p>
+          <p>
+            {onExpand && <button onClick={() => onExpand(node.id)}>{node.expanded ? 'Hide its neighbours' : 'Show its neighbours'}</button>}{' '}
+            <button className="secondary" onClick={() => onCentre(node.id)}>Centre on this</button>
+          </p>
           {node.open_incidents > 0 && <p><span className="badge degraded">{node.open_incidents} open incident{node.open_incidents === 1 ? '' : 's'}</span></p>}
-          {node.new_normals > 0 && <p><span className="badge source">{node.new_normals} new normal{node.new_normals === 1 ? '' : 's'} recorded</span></p>}
+          {(page?.rules?.length ?? 0) > 0 && (
+            <details open>
+              <summary><span className="badge source">{page?.rules?.length} rule{page?.rules?.length === 1 ? '' : 's'} recorded</span></summary>
+              <ul className="small">{page?.rules?.map((r) => (
+                <li key={r.rule_id}><a href="#/rules">{r.kind.replace(/_/g, ' ')}</a>{r.reason ? <span className="muted"> {'·'} {r.reason}</span> : null}</li>
+              ))}</ul>
+            </details>
+          )}
+          {node.rules > 0 && !page && <p><span className="badge source">{node.rules} rule{node.rules === 1 ? '' : 's'} recorded</span></p>}
           {error && <p className="error-text" role="alert">{error}</p>}
           {page?.incidents.map((i) => (
             <p key={i.incident_id} className="small"><a href={`#/incident/${i.incident_id}`}>{i.headline}</a></p>

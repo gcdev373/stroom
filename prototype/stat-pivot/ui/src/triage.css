@@ -48,7 +48,13 @@ label.block { display: block; margin-top: 0.5rem; }
 
 /* ---- Overview, category list and the incident page ---- */
 .banner { background: #fff3e0; border: 1px solid #f0d3a3; border-radius: 6px; padding: 0.5rem 0.9rem; margin: 0.6rem 0; }
-.category-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 1rem; margin-top: 0.8rem; }
+.category-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; margin-top: 0.8rem; }
+@media (max-width: 1100px) { .category-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 700px) { .category-grid { grid-template-columns: 1fr; } }
+.category { display: flex; flex-direction: column; }
+.category .top-incidents { flex: 1; }
+.top-incidents li a { flex-wrap: wrap; }
+.top-incidents .headline-text { flex: 1 1 12rem; min-width: 0; }
 .category.hot { border-left: 4px solid var(--alert); }
 .category h2 { font-size: 1.1rem; }
 .category h2 a { text-decoration: none; }

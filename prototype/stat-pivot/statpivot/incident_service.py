@@ -72,6 +72,16 @@ class IncidentService:
                     self._auto.pop(stale, None)
         return results
 
+    def gaps(self, incident: dict[str, Any]) -> list[dict[str, Any]]:
+        """The unhealthy feed periods this incident is about, each with the feed's hourly series and learned normal."""
+        about = {"latency": ("late",), "drop": ("silent", "low")}.get(incident["primary"]["kind"], ())
+        out = []
+        for period in incident.get("source_periods") or []:
+            if period["status"] in about and period["feed"] == incident["primary"]["entity"]:
+                out.append({**period, "series": self.store.period_series(period),
+                            "dependent": self.store.findings_blinded_by(period)})
+        return out[:3]
+
     def stage(self, incident_id: str, stage: str) -> dict[str, Any]:
         """The evidence for one stage of an attack chain (see :mod:`statpivot.stages`)."""
         from statpivot.stages import stage_view
@@ -104,6 +114,7 @@ class IncidentService:
         return {
             "incident": incident,
             "stages": stage_list(incident) if incident.get("chain") else None,
+            "gaps": self.gaps(incident),
             "focus_finding_id": focus,
             "series": self.store.series_for_finding(finding),
             "findings": [m for m in members if m],
@@ -190,7 +201,7 @@ class IncidentService:
 def _incident_for_model(incident: dict[str, Any]) -> dict[str, Any]:
     keep = ("headline", "facts", "category", "concern_level", "shape", "actor", "actor_department", "distinct_users",
             "top_share", "systems", "start", "end", "change_record", "recent_changes", "source_degraded", "evidence",
-            "primary", "finding_count", "chain", "event_health")
+            "primary", "finding_count", "chain", "event_health", "source_periods")
     return {key: incident.get(key) for key in keep}
 
 

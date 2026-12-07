@@ -18,12 +18,12 @@ function DailyBars({ system }: { system: NewSystem }) {
   );
 }
 
-function SystemCard({ system, onChange }: { system: NewSystem; onChange: () => void }) {
+function SystemCard({ system, onChange, page = false }: { system: NewSystem; onChange: () => void; page?: boolean }) {
   const live = system.status === 'live';
   return (
     <article className={`panel new-system ${live ? 'live' : ''}`}>
       <header className="panel-head">
-        <h2>{system.system}</h2>
+        {page ? <h1>{system.system}</h1> : <h2><a href={`#/new-systems/${encodeURIComponent(system.system)}`}>{system.system}</a></h2>}
         <span className={`badge ${live ? 'source' : 'late'}`}>{live ? `live from ${when(system.live_from)}` : 'new'}</span>
         {system.held_back && <span className="badge">held out of the statistics</span>}
       </header>
@@ -66,6 +66,34 @@ function SystemCard({ system, onChange }: { system: NewSystem; onChange: () => v
       </details>
       {!live && system.held_back && <MarkLive system={system} onDone={onChange} />}
     </article>
+  );
+}
+
+/** One new system on a page of its own: the whole profile and the declare-live form. */
+export function NewSystemPage({ system }: { system: string }) {
+  const [found, setFound] = useState<NewSystem | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const load = () => api.newSystem(system).then(setFound).catch((e) => setError((e as Error).message));
+  useEffect(() => { setFound(null); setError(null); load(); }, [system]); // eslint-disable-line react-hooks/exhaustive-deps
+  const retrawl = async () => {
+    try { await api.retrawl(); setMessage('Re-trawled with the current declarations.'); await load(); } catch (e) { setError((e as Error).message); }
+  };
+  return (
+    <section>
+      <a href="#/" className="link">← Overview</a>{' '}
+      <a href="#/new-systems" className="link">All new systems</a>
+      {error && <p className="error-text" role="alert">{error}</p>}
+      {!found && !error && <p className="muted">Loading…</p>}
+      {message && <p role="status">{message}</p>}
+      {found && (
+        <>
+          <SystemCard page system={found} onChange={() => { setMessage('Saved. It takes effect at the next re-trawl.'); load(); }} />
+          <p><button className="secondary" onClick={retrawl}>Re-trawl now</button>{' '}
+            <a href={`#/graph/${encodeURIComponent(`system:${found.system}`)}`}>See what it is connected to →</a></p>
+        </>
+      )}
+    </section>
   );
 }
 

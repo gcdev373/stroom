@@ -1,7 +1,7 @@
 // Browse entities and their relationships. Three starting points, all thinned on the server so that none of them is a
 // hairball: the estate (departments, applications, feeds, servers), the neighbourhood of an incident, and the
 // neighbourhood of any entity found by search.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from './api';
 import { GraphSide } from './GraphSide';
 import { COLOUR, KIND_NAME, REL_FILTERS } from './graphKinds';
@@ -51,15 +51,24 @@ export function GraphPage({ centre, incident }: { centre: string | null; inciden
   const [cap, setCap] = useState(60);
   const [recent, setRecent] = useState(false);
   const [rels, setRels] = useState<string[]>([]);
+  const [expanded, setExpanded] = useState<string[]>([]);
+  const fresh = useRef(true);
   const estate = !centre && !incident;
 
+  useEffect(() => { setExpanded([]); fresh.current = true; }, [centre, incident, depth, cap, recent, rels]);
   useEffect(() => {
-    setGraph(null); setSelected(null); setError(null);
+    if (fresh.current) { setGraph(null); setSelected(null); }
+    setError(null);
     const load = estate
       ? api.estate()
-      : api.graph(centre ? [centre] : [], incident, depth, cap, recent ? 14 : null, rels);
-    load.then(setGraph).catch((e) => setError((e as Error).message));
-  }, [centre, incident, depth, cap, recent, rels, estate]);
+      : api.graph(centre ? [centre] : [], incident, depth, cap, recent ? 14 : null, rels, fresh.current ? [] : expanded);
+    load.then((g) => { fresh.current = false; setGraph(g); setSelected((s) => (s ? g.nodes.find((n) => n.id === s.id) ?? null : s)); })
+      .catch((e) => setError((e as Error).message));
+  }, [centre, incident, depth, cap, recent, rels, estate, expanded]);
+
+  // On the estate a click opens the node's neighbourhood (its neighbours are the whole point); elsewhere it expands in place.
+  const toggleExpand = (id: string) => setExpanded((x) => (x.includes(id) ? x.filter((y) => y !== id) : [...x, id]));
+  const pick = (n: GraphNode | null) => { setSelected(n); if (n && n.kind !== 'group' && !estate) toggleExpand(n.id); };
 
   const centreOn = (id: string) => go({ name: 'graph', centre: id, incident: null });
   const toggle = (key: string) => setRels((r) => (r.includes(key) ? r.filter((x) => x !== key) : [...r, key]));
@@ -94,9 +103,9 @@ export function GraphPage({ centre, incident }: { centre: string | null; inciden
             {graph.note ? ` ${graph.note}` : ''}
             {graph.note && cap < 150 && !estate && <> <button className="link" onClick={() => setCap(Math.min(150, cap * 2))}>Show more</button></>}</p>
           <div className="graph-layout">
-            <div className="panel graph-box"><GraphView graph={graph} selected={selected?.id ?? null} onSelect={setSelected}
+            <div className="panel graph-box"><GraphView graph={graph} selected={selected?.id ?? null} onSelect={pick}
               onOpen={(n) => n.kind !== 'group' && centreOn(n.id)} /></div>
-            {selected && <GraphSide node={selected} onCentre={centreOn} />}
+            {selected && <GraphSide node={selected} onCentre={centreOn} onExpand={estate ? undefined : toggleExpand} />}
           </div>
           <Legend />
         </>

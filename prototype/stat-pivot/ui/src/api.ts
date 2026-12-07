@@ -69,7 +69,8 @@ export const api = {
     hours: number[] | null, level: number) =>
     call<NonNullable<NewNormalOptions['preview']>>('POST', `/api/sessions/${encodeURIComponent(sessionId)}/new-normal/preview`,
       { scope, weekdays, hours, level }),
-  graph: (centres: string[], incident: string | null, depth: number, cap: number, days: number | null, rels: string[]) => {
+  graph: (centres: string[], incident: string | null, depth: number, cap: number, days: number | null, rels: string[],
+    expand: string[] = []) => {
     const q = new URLSearchParams();
     centres.forEach((c) => q.append('centre', c));
     if (incident) q.set('incident', incident);
@@ -77,6 +78,7 @@ export const api = {
     q.set('cap', String(cap));
     if (days) q.set('days', String(days));
     rels.forEach((r) => q.append('rels', r));
+    expand.forEach((x) => q.append('expand', x));
     return call<Graph>('GET', `/api/graph?${q.toString()}`);
   },
   estate: () => call<Graph>('GET', '/api/graph/estate'),
@@ -87,6 +89,7 @@ export const api = {
   stage: (incidentId: string, stage: string) =>
     call<StageView>('GET', `/api/incidents/${encodeURIComponent(incidentId)}/stages/${encodeURIComponent(stage)}`),
   closed: () => call<ClosedIncident[]>('GET', '/api/closed'),
+  newSystem: (name: string) => call<NewSystem>('GET', `/api/new-systems/${encodeURIComponent(name)}`),
   newSystems: () => call<NewSystem[]>('GET', '/api/new-systems'),
   markLive: (system: string, rationale: string, start: string | null, expectedActions: string[]) =>
     call<Rule>('POST', `/api/new-systems/${encodeURIComponent(system)}/live`,

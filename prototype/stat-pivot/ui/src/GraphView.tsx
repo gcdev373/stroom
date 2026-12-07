@@ -30,14 +30,37 @@ export function GraphView({ graph, selected, onSelect, onOpen, compact = false }
     return new Map(graph.edges.map((e) => [`${e.rel}|${e.source}|${e.target}`, Math.log10(e.events + 1) / Math.log10(top + 1)]));
   }, [graph]);
 
+  const moved = useRef(false);
+  const centresKey = graph.centres.join('|');
+  const lastCentres = useRef('');
+
   useEffect(() => {
+    const before = layout.current;
     const nodes = initialLayout(graph.nodes.map((n) => ({ id: n.id, centre: n.centre, weight: n.events ?? 0 })), W, H);
     const edges = graph.edges.map((e) => ({ source: e.source, target: e.target, strength: strength.get(`${e.rel}|${e.source}|${e.target}`) ?? 0.3 }));
-    settle(nodes, edges, W, H);
+    const same = lastCentres.current === centresKey && before.size > 0;
+    if (same) {
+      // The picture grew (a node was expanded): keep everything where it was, start each new node beside a neighbour that
+      // is already drawn, and let only the new ones settle, so nothing jumps.
+      const pinned: LayoutNode[] = [];
+      nodes.forEach((n, i) => {
+        const old = before.get(n.id);
+        if (old) { n.x = old.x; n.y = old.y; n.fixed = old.fixed; if (!old.fixed) pinned.push(n); return; }
+        const link = graph.edges.find((e) => (e.source === n.id && before.has(e.target)) || (e.target === n.id && before.has(e.source)));
+        const anchor = link ? before.get(link.source === n.id ? link.target : link.source) : undefined;
+        if (anchor) { n.x = anchor.x + Math.cos(i * 2.4) * 45; n.y = anchor.y + Math.sin(i * 2.4) * 45; }
+      });
+      pinned.forEach((n) => { n.fixed = true; });
+      settle(nodes, edges, W, H, 140, 0.6);
+      pinned.forEach((n) => { n.fixed = false; });
+    } else {
+      settle(nodes, edges, W, H);
+      setView({ x: 0, y: 0, k: 1 });
+    }
+    lastCentres.current = centresKey;
     layout.current = new Map(nodes.map((n) => [n.id, n]));
-    setView({ x: 0, y: 0, k: 1 });
     redraw((v) => v + 1);
-  }, [graph, strength, W, H]);
+  }, [graph, strength, W, H, centresKey]);
 
   const point = (e: React.PointerEvent) => {
     const box = svg.current!.getBoundingClientRect();
@@ -46,6 +69,7 @@ export function GraphView({ graph, selected, onSelect, onOpen, compact = false }
   const down = (e: React.PointerEvent, id: string | null) => {
     (e.target as Element).setPointerCapture(e.pointerId);
     const p = point(e);
+    moved.current = false;
     drag.current = { id, px: p.x, py: p.y };
     e.stopPropagation();
   };
@@ -53,6 +77,7 @@ export function GraphView({ graph, selected, onSelect, onOpen, compact = false }
     if (!drag.current) return;
     const p = point(e);
     const dx = p.x - drag.current.px, dy = p.y - drag.current.py;
+    if (Math.abs(dx) + Math.abs(dy) > 1) moved.current = true;
     const n = drag.current.id ? layout.current.get(drag.current.id) : undefined;
     if (n) { n.x += dx / view.k; n.y += dy / view.k; n.fixed = true; } else setView((v) => ({ ...v, x: v.x + dx, y: v.y + dy }));
     drag.current.px = p.x; drag.current.py = p.y;
@@ -63,7 +88,7 @@ export function GraphView({ graph, selected, onSelect, onOpen, compact = false }
   return (
     <svg ref={svg} viewBox={`0 0 ${W} ${H}`} className="graph" role="img" aria-label="Network graph of entities and relationships"
       onWheel={(e) => setView({ ...view, k: Math.min(3, Math.max(0.4, view.k * (e.deltaY < 0 ? 1.12 : 0.89))) })}
-      onPointerDown={(e) => down(e, null)} onPointerMove={move} onPointerUp={() => { drag.current = null; }} onClick={() => onSelect(null)}>
+      onPointerDown={(e) => down(e, null)} onPointerMove={move} onPointerUp={() => { drag.current = null; }} onClick={() => { if (!moved.current) onSelect(null); }}>
       <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
         {graph.edges.map((e) => {
           const a = pos(e.source), b = pos(e.target);
@@ -80,7 +105,7 @@ export function GraphView({ graph, selected, onSelect, onOpen, compact = false }
         })}
         {graph.nodes.map((n) => <NodeShape key={n.id} node={n} at={pos(n.id)} selected={selected === n.id}
           context={dimming && !involved.has(n.id)} compact={compact}
-          onDown={(e) => down(e, n.id)} onSelect={onSelect} onOpen={onOpen} />)}
+          onDown={(e) => down(e, n.id)} onSelect={(x) => { if (!moved.current) onSelect(x); }} onOpen={onOpen} />)}
       </g>
     </svg>
   );
@@ -99,7 +124,8 @@ function NodeShape({ node: n, at, selected, context, compact, onDown, onSelect, 
       onClick={(e) => { e.stopPropagation(); onSelect(n); }} onDoubleClick={(e) => { e.stopPropagation(); onOpen(n); }}
       onKeyDown={(e) => { if (e.key === 'Enter') onOpen(n); if (e.key === ' ') { e.preventDefault(); onSelect(n); } }}>
       {n.open_incidents > 0 && <circle r={r + 5} fill="none" stroke="#d9534f" strokeWidth={2.5} />}
-      {n.new_normals > 0 && <circle r={r + 2.5} fill="none" stroke="#3a9a5a" strokeWidth={2} strokeDasharray="3 2" />}
+      {n.rules > 0 && <circle r={r + 2.5} fill="none" stroke="#3a9a5a" strokeWidth={2} strokeDasharray="3 2" />}
+      {n.expanded && <circle r={r + 8} fill="none" stroke="#8aa6c4" strokeWidth={1} strokeDasharray="1 3" />}
       {n.kind === 'group'
         ? <rect x={-r} y={-r} width={r * 2} height={r * 2} rx={5} fill={COLOUR.group} stroke={selected ? '#111' : 'none'} strokeWidth={2} />
         : <circle r={r} fill={COLOUR[n.kind] ?? '#888'} stroke={selected ? '#111' : n.hub ? '#fff' : 'none'} strokeWidth={selected ? 2.5 : 1} opacity={n.hub ? 0.8 : 1} />}

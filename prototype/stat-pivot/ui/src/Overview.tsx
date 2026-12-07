@@ -16,34 +16,74 @@ export function Overview() {
   useEffect(() => { api.overview().then(setData).catch((e) => setError((e as Error).message)); }, []);
   if (error) return <p className="error-text" role="alert">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
+  // Two rows of three tiles: the three categories with the most to look at (five incidents each), then the second
+  // tier: operational change, new systems and data we cannot fully see (three each).
+  const top = data.categories.filter((c) => c.tier === 1);
+  const second = data.categories.filter((c) => c.tier !== 1);
   return (
     <section>
       <h1>What needs attention</h1>
-      {data.source_health.length > 0 && (
-        <div className="banner" role="status">
-          <strong>Data we cannot fully see:</strong>{' '}
-          {data.source_health.map((h, i) => (
-            <span key={i} className={`badge ${h.status}`}>{h.feed} {h.status} {when(h.start)}–{when(h.end)}</span>
-          ))}
-          <a href="#/health"> details</a>
-        </div>
-      )}
       <div className="category-grid">
-        {data.categories.map((card) => <CategoryCardView key={card.category} card={card} />)}
+        {top.map((card) => <CategoryCardView key={card.category} card={card} />)}
+        {second.map((card) => <CategoryCardView key={card.category} card={card} />)}
+        <NewSystemsTile systems={data.new_systems} />
+        <DataGapsTile gaps={data.data_gaps} />
       </div>
-      {data.new_systems.length > 0 && (
-        <article className="panel new-systems-card">
-          <h2><a href="#/new-systems">New systems</a></h2>
-          <p className="muted small">First seen recently and held out of the statistics until you declare them live.</p>
-          <ul>
-            {data.new_systems.map((s) => (
-              <li key={s.system}><a href="#/new-systems"><strong>{s.system}</strong></a>{' '}
-                <span className="muted small">since {when(s.first_seen)} · {s.events.toLocaleString()} events · {s.actions.join(', ')}</span></li>
-            ))}
-          </ul>
-        </article>
-      )}
     </section>
+  );
+}
+
+const SHOWN_SECOND_ROW = 3;
+
+/** New systems, drawn like the other tiles: each is its own page. */
+function NewSystemsTile({ systems }: { systems: OverviewData['new_systems'] }) {
+  return (
+    <article className="panel category">
+      <header>
+        <h2>New systems</h2>
+        <p className="muted small">Applications first seen recently, held out of the statistics until you declare them live.</p>
+        <p className="counts"><span><strong>{systems.length}</strong> to review</span></p>
+      </header>
+      {systems.length === 0 && <p className="muted">Nothing new.</p>}
+      <ol className="top-incidents">
+        {systems.slice(0, SHOWN_SECOND_ROW).map((s) => (
+          <li key={s.system}>
+            <a href={`#/new-systems/${encodeURIComponent(s.system)}`}>
+              <span className="headline-text">{s.system}</span>
+              <span className="muted small">since {when(s.first_seen)} · {s.events.toLocaleString()} events · {s.actions.join(', ')}</span>
+            </a>
+          </li>
+        ))}
+      </ol>
+      {systems.length > SHOWN_SECOND_ROW && <a className="more" href="#/new-systems">All {systems.length} →</a>}
+    </article>
+  );
+}
+
+/** Data we cannot fully see: each unhealthy feed period investigated on its own incident page. */
+function DataGapsTile({ gaps }: { gaps: OverviewData['data_gaps'] }) {
+  return (
+    <article className={`panel category ${gaps.count > 0 ? 'hot' : ''}`}>
+      <header>
+        <h2>Data we cannot fully see</h2>
+        <p className="muted small">Feeds that went silent, ran low or arrived late: findings that depend on them are marked.</p>
+        <p className="counts"><span><strong>{gaps.count}</strong> recent gap{gaps.count === 1 ? '' : 's'}</span>
+          <span><strong>{gaps.feeds}</strong> feed{gaps.feeds === 1 ? '' : 's'}</span></p>
+      </header>
+      {gaps.periods.length === 0 && <p className="muted">Every feed is healthy.</p>}
+      <ol className="top-incidents">
+        {gaps.periods.map((g) => (
+          <li key={`${g.feed}-${g.start}`}>
+            <a href={g.incident_id ? `#/incident/${g.incident_id}` : '#/health'}>
+              <span className={`badge ${g.status}`}>{g.status}</span>
+              <span className="headline-text">{g.feed}</span>
+              <span className="muted small">{when(g.start)} – {when(g.end).split(', ').pop()} · {g.hours} h</span>
+            </a>
+          </li>
+        ))}
+      </ol>
+      {gaps.count > gaps.periods.length && <a className="more" href="#/health">All {gaps.count} →</a>}
+    </article>
   );
 }
 

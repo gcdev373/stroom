@@ -161,6 +161,7 @@ categories:
   operational_change:
     title: Operational change
     description: Something changed in the estate - configuration, releases, new event types.
+    tier: 2          # second row of the overview, with fewer incidents shown (tier 1 is the top row)
   data_source:
     title: Data source health
     description: We cannot fully see - feeds silent, late or low, or their shape changed.

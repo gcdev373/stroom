@@ -5,6 +5,7 @@ import { api } from './api';
 import { AssessmentPanel } from './Assessment';
 import { BaselineChart } from './charts';
 import { findingTitle, measureLabel } from './format';
+import { GapPanel } from './GapPanel';
 import { GraphTile } from './GraphTile';
 import { AutoPivotCard, EventHealthPanel, Story } from './IncidentParts';
 import { StagePanel } from './StagePanel';
@@ -100,6 +101,7 @@ export function IncidentPage({ incidentId, step, focus = null, ontology }: {
       <Story incident={incident} />
       {view.stages && <StagePanel incident={incident} stages={view.stages} />}
       <EventHealthPanel incident={incident} />
+      <GapPanel incident={incident} gaps={view.gaps} />
       <div className="incident-grid">
         <GraphTile incidentId={incident.incident_id} />
         <section className="panel">

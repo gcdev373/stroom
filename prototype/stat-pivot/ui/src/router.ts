@@ -11,6 +11,7 @@
 //   #/graph/incident/<id>            the neighbourhood of everything an incident is about
 //   #/graph/<kind>:<name>            the neighbourhood of one entity
 //   #/closed                         incidents closed by a decision, with what was recorded
+//   #/new-systems/<system>           one new system: its profile and the declare-live form
 //   #/new-systems                    systems first seen recently, to review and declare live
 //   #/health                         source health
 //   #/rules                          known behaviours
@@ -26,6 +27,7 @@ export type Route =
   | { name: 'graph'; centre: string | null; incident: string | null }
   | { name: 'closed' }
   | { name: 'new-systems' }
+  | { name: 'new-system'; system: string }
   | { name: 'rules' };
 
 export function parse(hash: string): Route {
@@ -52,7 +54,7 @@ export function parse(hash: string): Route {
     return { name: 'graph', centre: parts[1] ?? null, incident: null };
   }
   if (parts[0] === 'closed') return { name: 'closed' };
-  if (parts[0] === 'new-systems') return { name: 'new-systems' };
+  if (parts[0] === 'new-systems') return parts[1] ? { name: 'new-system', system: parts[1] } : { name: 'new-systems' };
   if (parts[0] === 'rules') return { name: 'rules' };
   return { name: 'overview' };
 }
@@ -80,6 +82,8 @@ export function href(route: Route): string {
       return '#/closed';
     case 'new-systems':
       return '#/new-systems';
+    case 'new-system':
+      return `#/new-systems/${encodeURIComponent(route.system)}`;
     case 'rules':
       return '#/rules';
     default:

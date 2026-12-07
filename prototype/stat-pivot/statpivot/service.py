@@ -50,7 +50,7 @@ class TriageService:
         self.store = store or Store(config.data_dir, entity_map)
         self.state = state or StateStore(config.state_db)
         self.store.closed_provider = self.state.closed_finding_ids
-        self.store.normals_provider = self.state.normals_by_node
+        self.store.rules_provider = self.state.rules_by_node
         if engine is not None:
             self.engine = engine
         elif config.llm.enabled:

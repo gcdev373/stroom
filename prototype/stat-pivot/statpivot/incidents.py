@@ -23,7 +23,7 @@ import duckdb
 from statpivot.chain import NET_KINDS, chain_concern, chain_headline, chain_keys, chain_summary, is_chain_finding
 from statpivot.contrib import enrich_finding
 from statpivot.healthdetect import EVENT_HEALTH_KINDS
-from statpivot.healthstory import health_headline, health_summary
+from statpivot.healthstory import feed_periods, health_headline, health_summary, period_story
 from statpivot.ontology import EntityMap
 
 GROUP_GAP = timedelta(hours=6)       # findings further apart than this are not the same incident
@@ -361,6 +361,11 @@ def build_incidents(con: duckdb.DuckDBPyConnection, entity_map: EntityMap,
             text, facts = health_headline(health)
             start = min(start, datetime.fromisoformat(health["items"][0]["start"]))
             end = max(end, max(datetime.fromisoformat(i["end"]) for i in health["items"]))
+        feeds = sorted({m["entity"] for m in members if m["entity_dim"] == "feed"})
+        periods = feed_periods(con, feeds, start, end) if feeds and not chain else []
+        story = period_story(primary, periods) if periods else None
+        if story:
+            text, facts = story[0], story[1] + [f for f in facts if "cannot see" not in f]
         if change:
             facts.append(f"Change shortly before: {change['user']} on {change['system']} at {change['time'][:16]}"
                          + (f" - {change['description']}" if change["description"] else ""))
@@ -379,6 +384,7 @@ def build_incidents(con: duckdb.DuckDBPyConnection, entity_map: EntityMap,
             "source_degraded": any(m["source_health"] == "degraded" for m in members),
             "status": "open" if any(m["status"] != "suppressed" for m in members) else "suppressed",
             "evidence": {k: v for k, v in e.items() if k != "systems"}, "chain": chain, "event_health": health,
+            "source_periods": periods,
             "primary": {k: primary[k] for k in ("kind", "entity_dim", "entity", "action", "measure", "bucket",
                                                 "grain", "value", "expected", "score")},
         })

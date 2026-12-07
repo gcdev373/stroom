@@ -59,6 +59,7 @@ export function tick(nodes: LayoutNode[], edges: LayoutEdge[], width: number, he
   }
 }
 
-export function settle(nodes: LayoutNode[], edges: LayoutEdge[], width: number, height: number, steps = 260): void {
-  for (let i = 0; i < steps; i++) tick(nodes, edges, width, height, Math.max(0.02, 1 - i / steps));
+export function settle(nodes: LayoutNode[], edges: LayoutEdge[], width: number, height: number, steps = 260,
+  start = 1): void {
+  for (let i = 0; i < steps; i++) tick(nodes, edges, width, height, Math.max(0.02, start * (1 - i / steps)));
 }
