@@ -15,6 +15,7 @@
 //   #/new-systems                    systems first seen recently, to review and declare live
 //   #/health                         source health
 //   #/rules                          known behaviours
+//   #/rules/<ruleId>                 one known behaviour: what it tolerates, why, and who recorded it
 import { useEffect, useState } from 'react';
 
 export type Route =
@@ -28,7 +29,8 @@ export type Route =
   | { name: 'closed' }
   | { name: 'new-systems' }
   | { name: 'new-system'; system: string }
-  | { name: 'rules' };
+  | { name: 'rules' }
+  | { name: 'rule'; ruleId: string };
 
 export function parse(hash: string): Route {
   const parts = hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
@@ -55,7 +57,7 @@ export function parse(hash: string): Route {
   }
   if (parts[0] === 'closed') return { name: 'closed' };
   if (parts[0] === 'new-systems') return parts[1] ? { name: 'new-system', system: parts[1] } : { name: 'new-systems' };
-  if (parts[0] === 'rules') return { name: 'rules' };
+  if (parts[0] === 'rules') return parts[1] ? { name: 'rule', ruleId: parts[1] } : { name: 'rules' };
   return { name: 'overview' };
 }
 
@@ -86,6 +88,8 @@ export function href(route: Route): string {
       return `#/new-systems/${encodeURIComponent(route.system)}`;
     case 'rules':
       return '#/rules';
+    case 'rule':
+      return `#/rules/${encodeURIComponent(route.ruleId)}`;
     default:
       return '#/';
   }

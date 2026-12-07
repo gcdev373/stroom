@@ -168,6 +168,7 @@ class TriageService:
         trail = [_compact(entry) for entry in session.trail]
         context = self.context_for(session.finding)
         draft = self._safe_engine(lambda: self.engine.draft_rule(context, trail, decision))
+        draft["rationale"] = ""          # the reason is the analyst's: they know what the data cannot show
         self._default_working_hours(session.finding, draft)
         return {"draft": draft, "engine": self.engine.name}
 
@@ -186,13 +187,14 @@ class TriageService:
         rule["weekdays"] = list(working["weekdays"])
         rule["hours"] = list(working["hours"]) if finding["grain"] == "hour" else None
 
-    def new_normal_options(self, session_id: str) -> dict[str, Any]:
+    def new_normal_options(self, session_id: str, advise: bool = True) -> dict[str, Any]:
         """What the finding's behaviour could be the new normal *of*, with advice on which, defaults and a preview.
 
         The candidates are computed from the events; the engine only chooses among them (and can ask the analyst a
         question). Nothing is saved here.
         """
         from statpivot.newnormal import candidates, preview
+        from statpivot.scopeadvice import rule_based_advice
 
         session = self.session_or_404(session_id)
         finding = session.finding
@@ -201,11 +203,13 @@ class TriageService:
             context = {"finding": {k: finding[k] for k in ("kind", "entity_dim", "entity", "action", "measure",
                                                              "bucket", "value", "expected")},
                        "working_hours": self.entity_map.working_hours}
-            advice = self._safe_advice(context, options)
+            # ``advise=False`` answers at once with the rule-based recommendation; the engine's (a model call) is
+            # fetched separately so the options never wait for it.
+            advice = self._safe_advice(context, options) if advise else rule_based_advice(options)
             chosen = options[advice["choice"]] if 0 <= advice["choice"] < len(options) else None
             window = chosen["windows"][advice["window"]] if chosen else None
             check = (preview(con, chosen["scope"], window["weekdays"], window["hours"], window["level"],
-                             datetime.fromisoformat(finding["bucket"])) if chosen else None)
+                             datetime.fromisoformat(finding["bucket"]), finding) if chosen else None)
         return {"candidates": options, "advice": advice, "preview": check, "engine": self.engine.name,
                 "working_hours": self.entity_map.working_hours, "margin": 0.2}
 
@@ -221,7 +225,8 @@ class TriageService:
         except ScopeError as exc:
             raise StateError(str(exc)) from exc
         with self.store.cursor() as con:
-            return preview(con, items, weekdays, hours, level, datetime.fromisoformat(session.finding["bucket"]))
+            return preview(con, items, weekdays, hours, level, datetime.fromisoformat(session.finding["bucket"]),
+                           session.finding)
 
     def _safe_advice(self, context: dict[str, Any], options: list[dict[str, Any]]) -> dict[str, Any]:
         """The engine's advice, or the rule-based advice if the model is unavailable: the form must always work."""
@@ -248,7 +253,8 @@ class TriageService:
         outcome = self.state.record_decision(session.finding, decision, rationale, session.user,
                                              session.session_id, evidence, ai_draft, rule)
         outcome["closure"] = self._close_if_final(session, decision, rationale, outcome)
-        self._append(session, {"type": "decision", **outcome, "rationale": rationale, "user": session.user})
+        if not outcome.get("duplicate"):
+            self._append(session, {"type": "decision", **outcome, "rationale": rationale, "user": session.user})
         return outcome
 
     def _close_if_final(self, session: Session, decision: str, rationale: str,

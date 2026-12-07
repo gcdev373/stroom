@@ -16,8 +16,8 @@ export function Overview() {
   useEffect(() => { api.overview().then(setData).catch((e) => setError((e as Error).message)); }, []);
   if (error) return <p className="error-text" role="alert">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
-  // Two rows of three tiles: the three categories with the most to look at (five incidents each), then the second
-  // tier: operational change, new systems and data we cannot fully see (three each).
+  // Two rows of three tiles, each listing up to ten: the three categories with the most to look at, then operational
+  // change, data we cannot fully see and new systems.
   const top = data.categories.filter((c) => c.tier === 1);
   const second = data.categories.filter((c) => c.tier !== 1);
   return (
@@ -26,14 +26,14 @@ export function Overview() {
       <div className="category-grid">
         {top.map((card) => <CategoryCardView key={card.category} card={card} />)}
         {second.map((card) => <CategoryCardView key={card.category} card={card} />)}
-        <NewSystemsTile systems={data.new_systems} />
         <DataGapsTile gaps={data.data_gaps} />
+        <NewSystemsTile systems={data.new_systems} />
       </div>
     </section>
   );
 }
 
-const SHOWN_SECOND_ROW = 3;
+const SHOWN_SECOND_ROW = 10;
 
 /** New systems, drawn like the other tiles: each is its own page. */
 function NewSystemsTile({ systems }: { systems: OverviewData['new_systems'] }) {

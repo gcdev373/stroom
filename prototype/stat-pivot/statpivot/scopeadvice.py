@@ -20,14 +20,13 @@ WINDOW_TEXT = {"working_hours": "in working hours", "observed": "at the hours it
 
 ADVICE_SCHEMA = {
     "type": "object", "additionalProperties": False,
-    "required": ["choice", "window", "reason", "question", "rationale"],
+    "required": ["choice", "window", "reason", "question"],
     "properties": {
         "choice": {"type": "integer", "description": "Index of the chosen candidate"},
         "window": {"type": "string", "enum": list(WINDOW_CHOICES)},
         "reason": {"type": "string", "description": "Why this candidate and not the others, in one or two sentences"},
         "question": {"type": ["string", "null"],
                      "description": "A question for the analyst when the evidence cannot settle it, otherwise null"},
-        "rationale": {"type": "string", "description": "A draft rationale for the decision record"},
     },
 }
 
@@ -39,12 +38,8 @@ ADVICE_PROMPT = (
     "machine must not silence the same user elsewhere. For behaviour that people initiate, working hours is the "
     "default window; choose 'observed' only if the activity was outside working hours, and then ask whether it is a "
     "regular rota or a one-off. If two candidates are equally plausible (the person's change or the machine's), put "
-    "the deciding question to the analyst in 'question'. Cite numbers from the candidates, and write a short rationale "
-    "the analyst can keep in the record.")
-
-
-def level_text(candidate: dict[str, Any]) -> str:
-    return f"up to {candidate['level']:,} events a day {WINDOW_TEXT[candidate['window']]}"
+    "the deciding question to the analyst in 'question'. Refer to candidates by what they are about, never by number. "
+    "Do not write a rationale: the analyst supplies the reason from what they know and the data cannot show.")
 
 
 def rule_based_advice(candidates: list[dict[str, Any]]) -> dict[str, Any]:
@@ -52,7 +47,7 @@ def rule_based_advice(candidates: list[dict[str, Any]]) -> dict[str, Any]:
     would ask. Candidates arrive narrowest first."""
     if not candidates:
         return {"choice": -1, "window": "all", "reason": "No scope explains this activity (it has no events behind "
-                "it), so a new normal cannot be recorded for it.", "question": None, "rationale": ""}
+                "it), so a new normal cannot be recorded for it.", "question": None}
     choice = next((i for i, c in enumerate(candidates) if c["share"] >= CLOSE_SHARE), 0)
     chosen = candidates[choice]
     questions = []
@@ -63,12 +58,14 @@ def rule_based_advice(candidates: list[dict[str, Any]]) -> dict[str, Any]:
     if machine and machine["other_users"] > 0 and chosen["kind"] in ("user_id", "pair"):
         questions.append(f"The machine is also used by {machine['other_users']} other user(s). Is this the person's "
                          "own behaviour, or something about that machine?")
-    if chosen["kind"] in ("device", "system"):
+    if chosen.get("level_kind", "daily") != "daily":
+        questions.append("Is this a known, recurring pattern (a supplier's schedule, a maintenance window)? The days and "
+                         "hours below are when it has happened; narrow or widen them if you know better.")
+    elif chosen["kind"] in ("device", "system"):
         questions.append(f"Is this because of what {chosen['label']} now does (a new job or release), rather than "
                          "because of particular people?")
-    return {"choice": choice, "window": chosen["window"], "reason": chosen["why"], "question": " ".join(questions) or None,
-            "rationale": f"Behaviour of {chosen['label']} is expected: {level_text(chosen)}, "
-                         f"{chosen['share']:.0%} of the activity in this incident."}
+    return {"choice": choice, "window": chosen["window"], "reason": chosen["why"],
+            "question": " ".join(questions) or None}
 
 
 def validate_advice(advice: Any, candidates: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -79,8 +76,7 @@ def validate_advice(advice: Any, candidates: list[dict[str, Any]]) -> dict[str, 
     if not isinstance(choice, int) or not 0 <= choice < len(candidates) or window not in WINDOW_CHOICES:
         return None
     return {"choice": choice, "window": window, "reason": str(advice.get("reason") or "")[:600],
-            "question": (str(advice["question"])[:600] if advice.get("question") else None),
-            "rationale": str(advice.get("rationale") or "")[:1500]}
+            "question": (str(advice["question"])[:600] if advice.get("question") else None)}
 
 
 def candidates_for_model(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:

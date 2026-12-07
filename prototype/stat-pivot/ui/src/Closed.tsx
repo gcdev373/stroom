@@ -24,7 +24,7 @@ export function Closed() {
             {c.summary && <p><strong>{c.summary}</strong></p>}
             {c.rationale && <p className="muted small">{c.rationale}</p>}
             <p className="muted small">{c.decision.replace(/_/g, ' ')} by {c.user}, {when(c.created)} · {c.finding_ids.length} finding{c.finding_ids.length === 1 ? '' : 's'}
-              {c.rule_id && <> · <a href="#/rules">{c.rule_id}</a></>}</p>
+              {c.rule_id && <> · <a href={`#/rules/${c.rule_id}`}>{c.rule_id}</a></>}</p>
           </div>
           <div>
             {c.active

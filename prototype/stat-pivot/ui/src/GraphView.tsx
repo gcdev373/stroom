@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { COLOUR, KIND_NAME, REL_NAME } from './graphKinds';
 import { initialLayout, settle, type LayoutNode } from './layout';
+import { RulesHover, type HoverAt } from './RulesHover';
 import type { Graph, GraphNode } from './types';
 
 const radius = (n: GraphNode, compact: boolean) =>
@@ -24,6 +25,20 @@ export function GraphView({ graph, selected, onSelect, onOpen, compact = false }
   const [view, setView] = useState({ x: 0, y: 0, k: 1 });
   const drag = useRef<{ id: string | null; px: number; py: number } | null>(null);
   const svg = useRef<SVGSVGElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
+  const [hover, setHover] = useState<HoverAt | null>(null);
+  const closing = useRef<number | undefined>(undefined);
+  // Resting on a node that has rules opens a list of them (with links); leaving closes it after a moment, so the pointer
+  // can travel from the node onto the list.
+  const keepOpen = () => window.clearTimeout(closing.current);
+  const closeSoon = () => { keepOpen(); closing.current = window.setTimeout(() => setHover(null), 250); };
+  const hoverNode = (n: GraphNode, box: DOMRect) => {
+    keepOpen();
+    if (!(n.rules > 0) || !wrap.current) { setHover(null); return; }
+    const outer = wrap.current.getBoundingClientRect();
+    setHover({ id: n.id, kind: n.kind, name: n.name, x: Math.min(box.right - outer.left + 6, Math.max(outer.width - 330, 0)),
+               y: Math.max(box.top - outer.top - 4, 0) });
+  };
 
   const strength = useMemo(() => {
     const top = Math.max(...graph.edges.map((e) => e.events), 1);
@@ -86,6 +101,7 @@ export function GraphView({ graph, selected, onSelect, onOpen, compact = false }
   const pos = (id: string) => layout.current.get(id);
 
   return (
+    <div className="graph-wrap" ref={wrap}>
     <svg ref={svg} viewBox={`0 0 ${W} ${H}`} className="graph" role="img" aria-label="Network graph of entities and relationships"
       onWheel={(e) => setView({ ...view, k: Math.min(3, Math.max(0.4, view.k * (e.deltaY < 0 ? 1.12 : 0.89))) })}
       onPointerDown={(e) => down(e, null)} onPointerMove={move} onPointerUp={() => { drag.current = null; }} onClick={() => { if (!moved.current) onSelect(null); }}>
@@ -105,21 +121,26 @@ export function GraphView({ graph, selected, onSelect, onOpen, compact = false }
         })}
         {graph.nodes.map((n) => <NodeShape key={n.id} node={n} at={pos(n.id)} selected={selected === n.id}
           context={dimming && !involved.has(n.id)} compact={compact}
-          onDown={(e) => down(e, n.id)} onSelect={(x) => { if (!moved.current) onSelect(x); }} onOpen={onOpen} />)}
+          onDown={(e) => down(e, n.id)} onSelect={(x) => { if (!moved.current) onSelect(x); }} onOpen={onOpen}
+          onHover={hoverNode} onLeave={closeSoon} />)}
       </g>
     </svg>
+    {hover && <RulesHover at={hover} onEnter={keepOpen} onLeave={closeSoon} />}
+    </div>
   );
 }
 
-function NodeShape({ node: n, at, selected, context, compact, onDown, onSelect, onOpen }: {
+function NodeShape({ node: n, at, selected, context, compact, onDown, onSelect, onOpen, onHover, onLeave }: {
   node: GraphNode; at: LayoutNode | undefined; selected: boolean; context: boolean; compact: boolean;
   onDown: (e: React.PointerEvent) => void;
   onSelect: (n: GraphNode) => void; onOpen: (n: GraphNode) => void;
+  onHover: (n: GraphNode, box: DOMRect) => void; onLeave: () => void;
 }) {
   if (!at) return null;
   const r = radius(n, compact);
   return (
     <g transform={`translate(${at.x} ${at.y})`} className="gnode" tabIndex={0} onPointerDown={onDown}
+      onPointerEnter={(e) => onHover(n, e.currentTarget.getBoundingClientRect())} onPointerLeave={onLeave}
       opacity={context && !selected ? 0.45 : 1}
       onClick={(e) => { e.stopPropagation(); onSelect(n); }} onDoubleClick={(e) => { e.stopPropagation(); onOpen(n); }}
       onKeyDown={(e) => { if (e.key === 'Enter') onOpen(n); if (e.key === ' ') { e.preventDefault(); onSelect(n); } }}>
@@ -130,7 +151,8 @@ function NodeShape({ node: n, at, selected, context, compact, onDown, onSelect, 
         ? <rect x={-r} y={-r} width={r * 2} height={r * 2} rx={5} fill={COLOUR.group} stroke={selected ? '#111' : 'none'} strokeWidth={2} />
         : <circle r={r} fill={COLOUR[n.kind] ?? '#888'} stroke={selected ? '#111' : n.hub ? '#fff' : 'none'} strokeWidth={selected ? 2.5 : 1} opacity={n.hub ? 0.8 : 1} />}
       {(!compact || !context || selected) && <text y={r + 12} textAnchor="middle" className="glabel">{label(n.name)}</text>}
-      <title>{`${KIND_NAME[n.kind] ?? n.kind} ${n.name}${n.hub ? ' (hub: shown, not expanded)' : ''}${context ? ' · context, not part of the incident' : ''}`}</title>
+      {/* Nodes with rules get the list above instead of a plain tooltip. */}
+      {!(n.rules > 0) && <title>{`${KIND_NAME[n.kind] ?? n.kind} ${n.name}${n.hub ? ' (hub: shown, not expanded)' : ''}${context ? ' · context, not part of the incident' : ''}`}</title>}
     </g>
   );
 }

@@ -29,7 +29,7 @@ Nothing here is wired into the Gradle build.
 cd prototype/stat-pivot
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m statpivot build          # entity map + 6 weeks of synthetic events + trawl (~10 s)
-.venv/bin/python -m pytest -q                # 82 tests, ~2 min
+.venv/bin/python -m pytest -q                # 161 tests, ~8 min
 
 (cd ui && npm ci && npm run build)            # builds ui/dist, served by the backend
 .venv/bin/python -m statpivot serve           # http://127.0.0.1:8765 (loopback only by default)
@@ -66,7 +66,10 @@ the model. It is labelled "mock AI" in the UI. Supply the LLM settings at run ti
    can build your own step from dropdowns or ask the assistant a question, and **Update from evidence** re-judges each
    explanation as supported, ruled out or open, linked to the steps that show it.
 6. The **evidence trail** lists every step. Each view has its own URL, so back and forward walk the trail.
-7. **Decision**: choose an outcome, optionally "Draft with AI", edit, and save with a rationale. Benign outcomes
+7. **Decision**: choose an outcome, optionally "Draft with AI" (it suggests the *settings*; it never writes the reason),
+   edit, and save with a rationale in your own words (at least a short sentence, enforced by the server: only you know
+   what the data cannot show, e.g. "this feed is always late on Mondays because the supplier has a meeting"). Saving
+   the same decision twice records it once. Benign outcomes
    create a scoped known-behaviour rule (with a ceiling and an expiry), a baseline exclusion or a baseline reset.
    Escalation adds a watch annotation; data quality is recorded against the feed. Rules are append-only and
    versioned; revoking one needs a reason. Everything records the user. Changes apply on the next trawl.
@@ -227,8 +230,19 @@ machine, *this user on this machine*, the department, the server, the applicatio
 users share it, and a plain explanation ("only one person in the department did this, so a department rule would be
 broader than the evidence supports"). The assistant (`statpivot/scopeadvice.py`) may only choose among these
 candidates, ask the analyst a question when the evidence cannot settle it (a rota or a one-off? the person or the
-machine?) and draft the rationale; anything else it returns is discarded for the rule-based advice, so it cannot
-invent a scope. The mock engine gives the same advice without a model.
+machine?); anything else it returns is discarded for the rule-based advice, so it cannot invent a scope. The mock
+engine gives the same advice without a model. The options are shown as soon as the decision panel opens (no "Draft
+with AI" needed): `GET .../new-normal?quick=true` answers at once with the rule-based recommendation and the page then
+asks again for the model's, which replaces it unless the analyst has already chosen. Every option says what it
+**tolerates** ("the user svc-backup on the user's machine 10.250.0.10 doing up to 17 events a day, Mon-Fri 08:00-17:59")
+and what **still alerts** ("anything above that, and the same user on any other machine").
+
+**A late or quiet feed is the feed's baseline** (`statpivot/feednormal.py`). For a finding about a feed's receipt delay
+or volume the candidates are the feed itself or, when the late events come from one server or machine while the feed
+also carries on-time events from elsewhere, that endpoint; never the user and their machine. The declared level is a
+*delay* in seconds (longest seen plus 20%) or a volume *floor* (lowest seen less 20%), and the default window is the
+weekdays and hours the feed has actually been this way ("late on Mondays" becomes a Monday window). A later arrival
+still alerts. The rule records `level_kind` so a feed rule never suppresses a per-day count and the reverse.
 
 **Defaults.** The declared level is the busiest day observed plus 20%, in events per day; it is required, so a new
 normal is never an open-ended blind spot and anything above it still alerts (`rule_exceeded`). The window is *working
@@ -237,6 +251,11 @@ happened in working hours; if it happened outside them the observed hours are pr
 it; servers and applications default to any time. Benign "known behaviour" rules drafted for a user get the same
 default. A preview shows what the rule would have covered over the previous four weeks, and on how many days it
 would have been exceeded.
+
+**Known behaviours have pages.** Every rule is a page (`#/rules/<id>`, `GET /api/rules/{id}`) with its summary in words,
+the analyst's reason, what it is about (linked to the graph), the incident it was recorded from and its history. The
+Rules table, the Closed view and the graph all link to it. Resting the pointer on a node with a green dashed ring lists
+its rules with their reasons and a link to each; the side panel lists the same.
 
 **Closing.** A benign decision closes the *whole incident* at once. The closure is held against the incident's
 findings (an incident id is a hash of its members and changes when a re-trawl groups them differently), and records

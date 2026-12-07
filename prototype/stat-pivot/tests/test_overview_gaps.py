@@ -32,13 +32,13 @@ def client(world, entity_map, tmp_path):
 
 
 @slow
-def test_the_overview_has_three_top_tiles_with_five_each_then_three_second_row_tiles(client):
+def test_every_overview_tile_lists_up_to_ten(client):
     overview = client.get("/api/overview").json()
     tiers = {c["category"]: c["tier"] for c in overview["categories"]}
     assert [c["tier"] for c in overview["categories"]] == sorted(c["tier"] for c in overview["categories"])
     assert tiers["operational_change"] == 2 and {tiers[k] for k in ("security", "service_usage", "data_source")} == {1}
     for card in overview["categories"]:
-        assert len(card["top"]) == min(card["open"], 5 if card["tier"] == 1 else 3), card["category"]
+        assert len(card["top"]) == min(card["open"], 10), card["category"]
     # The new-systems and data-gap tiles fill the second row beside operational change.
     assert overview["data_gaps"]["count"] == 3 and overview["data_gaps"]["feeds"] == 3
     assert len(overview["data_gaps"]["periods"]) == 3 and overview["new_systems"]

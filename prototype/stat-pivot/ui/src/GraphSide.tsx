@@ -45,7 +45,8 @@ export function GraphSide({ node, onCentre, onExpand }: {
             <details open>
               <summary><span className="badge source">{page?.rules?.length} rule{page?.rules?.length === 1 ? '' : 's'} recorded</span></summary>
               <ul className="small">{page?.rules?.map((r) => (
-                <li key={r.rule_id}><a href="#/rules">{r.kind.replace(/_/g, ' ')}</a>{r.reason ? <span className="muted"> {'·'} {r.reason}</span> : null}</li>
+                <li key={r.rule_id}><a href={`#/rules/${r.rule_id}`}>{r.summary}</a>
+                  <br /><span className="muted">{r.reason ?? 'No reason recorded.'}</span></li>
               ))}</ul>
             </details>
           )}

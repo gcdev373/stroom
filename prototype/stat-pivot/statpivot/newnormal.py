@@ -99,8 +99,13 @@ def default_window(items: list[dict[str, str]], options: dict[str, dict[str, Any
 
 
 def preview(con: duckdb.DuckDBPyConnection, items: list[dict[str, str]], weekdays: list[int] | None,
-            hours: list[int] | None, level: int, before: datetime) -> dict[str, Any]:
+            hours: list[int] | None, level: int, before: datetime,
+            finding: dict[str, Any] | None = None) -> dict[str, Any]:
     """What the rule would have covered over the weeks before the incident: a check that it is not too broad."""
+    from statpivot import feednormal
+
+    if finding is not None and feednormal.is_feed_finding(finding):
+        return feednormal.preview(con, finding, weekdays, hours, level)
     where, params = scope_sql(items)
     window = window_sql(weekdays, hours)
     rows = con.execute(
@@ -110,6 +115,30 @@ def preview(con: duckdb.DuckDBPyConnection, items: list[dict[str, str]], weekday
     counts = [int(n) for _, n in rows]
     return {"days": PREVIEW_DAYS, "active_days": len(counts), "events": sum(counts), "busiest_day": max(counts, default=0),
             "days_over_level": sum(1 for n in counts if n > level)}
+
+
+def _words(items: list[dict[str, str]]) -> tuple[str, str]:
+    """(who or what is tolerated, what stays watched) in plain words for a scope."""
+    columns = [i["column"] for i in items]
+    who = scope_label(items)
+    if len(items) > 1:
+        return who, "the same user on any other machine, and anyone else on this machine"
+    column = columns[0]
+    return who, {
+        "user_id": "everyone else; and this user is tolerated on every machine, so the same thing from a new machine would not alert",
+        "client_ip": "every other machine; but anyone who uses this machine is tolerated",
+        "src_host": "every other host; but anyone who uses this one is tolerated",
+        "src_ip": "every other address",
+        "department": "other departments; but everyone in this one is tolerated, including people who did not do this",
+        "device": "other servers", "system": "other applications; but every user of this one is tolerated",
+        "feed": "other feeds"}.get(column, "everything else")
+
+
+def _unit(finding: dict[str, Any]) -> str:
+    from statpivot.incidents import _plural
+
+    action = finding.get("action")
+    return "events" if action in (None, "*") else _plural(action, 2)
 
 
 def _share_of(rows: list[dict[str, Any]], items: list[dict[str, str]]) -> float:
@@ -140,6 +169,10 @@ def candidates(con: duckdb.DuckDBPyConnection, finding: dict[str, Any], working:
     A candidate is a single column value, or a pair (user and the machine they used) when the two together explain
     the activity but neither is the only thing that does.
     """
+    from statpivot import feednormal
+
+    if feednormal.is_feed_finding(finding):          # a late or quiet feed is the feed's baseline, not a person's
+        return feednormal.candidates(con, finding, working)
     rows = activity(con, finding)
     if not rows:
         return []
@@ -178,6 +211,8 @@ def candidates(con: duckdb.DuckDBPyConnection, finding: dict[str, Any], working:
             "outside_working_hours": is_people_scope(items) and window != "working_hours",
             "level": options[window]["level"],
             "dimension": COLUMN_DIM[items[0]["column"]] if len(items) == 1 else "pair",
+            "tolerated": _words(items)[0], "still_alerts": _words(items)[1], "unit": _unit(finding),
+            "level_kind": "daily", "per": "day",
         })
     out.sort(key=lambda c: (SPECIFICITY[c["kind"]], -c["share"], c["label"]))
     return _dedupe(out)
@@ -215,6 +250,12 @@ def rule_applies(con: duckdb.DuckDBPyConnection, finding: dict[str, Any], rule: 
     if rule.get("action") and finding["action"] not in (rule["action"], "*"):
         return None
     if finding["entity_dim"] not in ("user", "host", "address", "device", "system", "feed"):
+        return None
+    from statpivot import feednormal
+
+    if feednormal.is_feed_finding(finding):
+        return feednormal.rule_applies(con, finding, rule) if rule.get("level_kind") in ("delay", "floor") else None
+    if rule.get("level_kind") in ("delay", "floor"):
         return None
     rows = activity(con, finding)
     total = sum(r["events"] for r in rows)

@@ -9,6 +9,7 @@ import { Closed } from './Closed';
 import { GraphPage } from './GraphPage';
 import { NewSystemPage, NewSystems } from './NewSystems';
 import { FindingsList, Rules, SourceHealth } from './Views';
+import { RulePage } from './RulePage';
 import './styles.css';
 
 function SignIn({ onDone }: { onDone: () => void }) {
@@ -44,7 +45,7 @@ function App() {
         <a href="#/graph" className={route.name === 'graph' ? 'active' : ''}>Graph</a>
         <a href="#/closed" className={route.name === 'closed' ? 'active' : ''}>Closed</a>
         <a href="#/new-systems" className={route.name === 'new-systems' || route.name === 'new-system' ? 'active' : ''}>New systems</a>
-        <a href="#/rules" className={route.name === 'rules' ? 'active' : ''}>Known behaviours</a>
+        <a href="#/rules" className={route.name === 'rules' || route.name === 'rule' ? 'active' : ''}>Known behaviours</a>
         <span className="spacer" />
         <span className="muted small">{engine}</span>
         <span className="muted small">signed in as {user}</span>
@@ -63,6 +64,7 @@ function App() {
         {route.name === 'new-systems' && <NewSystems />}
         {route.name === 'new-system' && <NewSystemPage system={route.system} />}
         {route.name === 'rules' && <Rules />}
+        {route.name === 'rule' && <RulePage ruleId={route.ruleId} />}
       </div>
     </>
   );

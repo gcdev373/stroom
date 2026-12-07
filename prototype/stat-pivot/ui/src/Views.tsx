@@ -65,7 +65,7 @@ export function Rules() {
         <tbody>
           {rules?.map((r) => (
             <tr key={r.rule_id} className={r.status}>
-              <td>{r.rule_id} v{r.version}</td>
+              <td><a href={`#/rules/${r.rule_id}`} title="Open this rule">{r.rule_id}</a> v{r.version}</td>
               <td>{r.kind.replace('_', ' ')}</td>
               <td>{(r.nodes ?? []).length > 0
                 ? (r.nodes ?? []).map((n, i) => (

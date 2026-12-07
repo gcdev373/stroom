@@ -126,6 +126,9 @@ export interface SessionView {
 export interface Rule {
   /** The graph nodes (kind:name) this rule is about, so the Rules page can link to them. */
   nodes?: string[];
+  /** What the rule is, in words, and the incident it was recorded from. */
+  summary?: string;
+  incident_id?: string | null;
   rule_id: string;
   version: number;
   kind: string;
@@ -151,19 +154,30 @@ export interface NewNormalCandidate {
   observed_per_day: number;
   level: number;
   outside_working_hours: boolean;
+  /** Who or what would be tolerated, what would still alert, and what the level counts ("exports", "events"...). */
+  tolerated: string;
+  still_alerts: string;
+  unit: string;
+  /** daily: most per day; delay: longest a feed may be late (seconds); floor: least a feed may send. */
+  level_kind: 'daily' | 'delay' | 'floor';
+  per: 'day' | 'hour';
 }
 
 /** What a finding's behaviour could be the new normal of, with the assistant's recommendation. */
 export interface NewNormalOptions {
   candidates: NewNormalCandidate[];
-  advice: { choice: number; window: string; reason: string; question: string | null; rationale: string };
-  preview: { days: number; active_days: number; events: number; busiest_day: number; days_over_level: number } | null;
+  advice: { choice: number; window: string; reason: string; question: string | null };
+  preview: { days: number; active_days: number; events: number; busiest_day: number; days_over_level: number;
+    feed?: string } | null;
   working_hours: { weekdays: number[]; hours: number[] };
   margin: number;
   engine: string;
 }
 
-export interface NewNormalValue { scope: { column: string; value: string }[]; level: number; weekdays: number[] | null; hours: number[] | null }
+export interface NewNormalValue {
+  scope: { column: string; value: string }[]; level: number; weekdays: number[] | null; hours: number[] | null;
+  level_kind: 'daily' | 'delay' | 'floor';
+}
 
 export interface ClosedIncident {
   closure_id: string;
@@ -216,7 +230,15 @@ export interface Graph {
   note: string | null;
 }
 
-export interface EntityRule { rule_id: string; kind: string; body: Record<string, unknown>; user: string; reason: string | null }
+export interface EntityRule {
+  rule_id: string; kind: string; body: Record<string, unknown>; user: string; reason: string | null;
+  summary: string; created: string; incident_id: string | null;
+}
+
+export interface RuleDetail extends Rule {
+  history: Rule[];
+  decision: { decision_id: string; decision: string; rationale: string; user: string; created: string } | null;
+}
 
 export interface EntityPage {
   rules?: EntityRule[];

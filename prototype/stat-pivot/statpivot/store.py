@@ -24,7 +24,8 @@ TABLES = ["events", "stats", "findings", "source_health", "peer_groups", "new_va
           "finding_incident", "new_systems", "contrib", "relationships",
           "entities"]
 MAX_ROWS = 4000
-TIER_SHOWN = {1: 5, 2: 3}        # incidents shown on an overview tile: the top row shows five, the second row three
+TIER_SHOWN = {1: 10, 2: 10}      # incidents shown on an overview tile (both rows)
+TILE_ITEMS = 10                  # ... and gaps or new systems on theirs
 EVAL_DAYS = 14                   # data-source gaps older than this have no findings (see TrawlSettings.eval_days)
 
 
@@ -166,7 +167,7 @@ class Store:
         for key, meta in self.entity_map.categories.items():
             items = self.list_incidents(category=key, limit=500)
             tier = int(meta.get("tier", 1))
-            shown = TIER_SHOWN.get(tier, 3)
+            shown = TIER_SHOWN.get(tier, TILE_ITEMS)
             cards.append({"category": key, "title": meta.get("title", key), "description": meta.get("description", ""),
                           "tier": tier, "open": len(items), "high": sum(1 for i in items if i["concern_level"] >= 4),
                           "degraded": sum(1 for i in items if i["source_degraded"]),
@@ -176,7 +177,7 @@ class Store:
         cards.sort(key=lambda c: (c["tier"], -c["high"], -c["open"], c["category"]))
         gaps = self.health_periods(recent_only=True)
         return {"categories": cards, "source_health": self.health_summary(),
-                "data_gaps": {"count": len(gaps), "feeds": len({p["feed"] for p in gaps}), "periods": gaps[:TIER_SHOWN[2]]},
+                "data_gaps": {"count": len(gaps), "feeds": len({p["feed"] for p in gaps}), "periods": gaps[:TILE_ITEMS]},
                 "new_systems": [{"system": s["system"], "first_seen": s["first_seen"], "events": s["events"],
                                  "actions": [a["action"] for a in s["actions"]], "status": s["status"]}
                                 for s in self.new_systems() if s["status"] == "new"]}

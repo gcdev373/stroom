@@ -91,6 +91,6 @@ def test_revoking_the_rule_reopens_the_incident(client):
 def test_a_decision_without_a_scope_is_refused_and_closes_nothing(client):
     _, sid = open_session(client, "u0712")
     refused = client.post(f"/api/sessions/{sid}/decision", headers=USER, json={
-        "decision": "benign_new_normal", "rationale": "ok", "rule": {"level": 10}})
+        "decision": "benign_new_normal", "rationale": "Finance month-end, as every month", "rule": {"level": 10}})
     assert refused.status_code == 422 and "about" in refused.json()["detail"]
     assert client.get("/api/closed").json() == []

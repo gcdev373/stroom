@@ -48,19 +48,48 @@ CREATE TABLE IF NOT EXISTS sessions (
 """
 
 
+MIN_RATIONALE = 10            # characters: a decision is recorded with the analyst's own reason, never an empty one
+LEVEL_KINDS = ("daily", "delay", "floor")
+
+
+def _duration(seconds: float) -> str:
+    if seconds < 90:
+        return f"{seconds:g} seconds"
+    if seconds < 5400:
+        return f"{seconds / 60:.0f} minutes"
+    return f"{seconds / 3600:.1f} hours"
+
+
+def _window_words(body: dict[str, Any]) -> str:
+    if not (body.get("weekdays") or body.get("hours")):
+        return ""
+    days = "".join("MTWTFSS"[d - 1] for d in body.get("weekdays") or [])
+    hours = f" {body['hours'][0]:02d}:00-{body['hours'][1]:02d}:59" if body.get("hours") else ""
+    return f", {days or 'every day'}{hours}"
+
+
 def describe_artefact(artefact: dict[str, Any]) -> str:
-    """One line saying what a decision recorded: used in the Closed view and the audit trail."""
+    """One line saying what a decision or rule is: used in the Closed view, the audit trail and the graph's hover."""
     body = artefact.get("body") or {}
-    if artefact.get("kind") == "new_normal":
+    kind = artefact.get("kind")
+    what = f"{body.get('entity_dim', '')} {body.get('entity', '')}".strip()
+    if kind == "new_normal":
         from statpivot.scopes import scope_label
 
-        when = ""
-        if body.get("weekdays") or body.get("hours"):
-            days = "".join("MTWTFSS"[d - 1] for d in body.get("weekdays") or [])
-            hours = f" {body['hours'][0]:02d}:00-{body['hours'][1]:02d}:59" if body.get("hours") else ""
-            when = f", {days or 'every day'}{hours}"
-        return f"New normal for {scope_label(body['scope'])}: up to {body['level']:g} events a day{when}"
-    return str(artefact.get("kind") or "recorded")
+        who, level, when = scope_label(body["scope"]), body["level"], _window_words(body)
+        if body.get("level_kind") == "delay":
+            return f"New normal for {who}: up to {_duration(level)} late{when}"
+        if body.get("level_kind") == "floor":
+            return f"New normal for {who}: at least {level:g} events{when}"
+        return f"New normal for {who}: up to {level:g} events a day{when}"
+    if kind == "known_behaviour":
+        cap = f": up to {body['ceiling']:g}" if body.get("ceiling") is not None else ""
+        return f"Known behaviour of {what}{cap}{_window_words(body)}"
+    if kind == "baseline_exclusion":
+        return f"{what} left out of its baseline from {str(body.get('start', ''))[:16]} to {str(body.get('end', ''))[:16]}"
+    if kind == "system_live":
+        return f"{body.get('entity', '')} declared live from {str(body.get('start', ''))[:16]}"
+    return str(kind or "recorded")
 
 
 class StateError(ValueError):
@@ -175,6 +204,8 @@ class StateStore:
             raise StateError("The level must be positive")
         entity_dim, entity = primary_entity(scope)
         clean: dict[str, Any] = {"scope": scope, "entity_dim": entity_dim, "entity": entity, "level": level}
+        if body.get("level_kind") in LEVEL_KINDS and body["level_kind"] != "daily":
+            clean["level_kind"] = body["level_kind"]       # a feed's delay or volume floor, not a per-day maximum
         for key in ("action", "measure", "kind"):
             if body.get(key) not in (None, "", "*"):
                 clean[key] = body[key]
@@ -222,8 +253,16 @@ class StateStore:
 
     def add_rule(self, kind: str, body: dict[str, Any], user: str, anchor: datetime, finding_id: str | None = None,
                  decision_id: str | None = None, reason: str | None = None) -> dict[str, Any]:
-        """Create version 1 of a new rule."""
+        """Create version 1 of a new rule.
+
+        Recording the same rule again for the same finding (a double click, a second submit, a retried request) returns
+        the rule that already exists, marked ``duplicate``, instead of making a second identical one.
+        """
         clean = self.validate_rule(kind, body, anchor)
+        if finding_id:
+            for rule in self.list_rules():
+                if rule["kind"] == kind and rule["finding_id"] == finding_id and rule["body"] == clean:
+                    return {**rule, "duplicate": True}
         rule_id = "r-" + uuid.uuid4().hex[:10]
         self._write("INSERT INTO rules VALUES (?, 1, ?, ?, 'active', ?, ?, ?, ?, ?)",
                     (rule_id, kind, json.dumps(clean), user, _now(), finding_id, decision_id, reason))
@@ -313,8 +352,9 @@ class StateStore:
         """Record a triage decision and the artefact it creates (rule, exclusion or annotation)."""
         if decision not in DECISIONS:
             raise StateError(f"decision must be one of {sorted(DECISIONS)}")
-        if not rationale or not rationale.strip():
-            raise StateError("A rationale is required")
+        if not rationale or len(rationale.strip()) < MIN_RATIONALE:
+            raise StateError("Say why, in your own words (at least a short sentence): what do you know about this "
+                             "that the data cannot show? It is what the next analyst will read.")
         decision_id = "d-" + uuid.uuid4().hex[:10]
         anchor = datetime.fromisoformat(finding["bucket"])
         scope = {"entity_dim": finding["entity_dim"], "entity": finding["entity"]}
@@ -343,6 +383,12 @@ class StateStore:
             if not feed:
                 raise StateError("Say which feed the data-quality problem was on ('feed')")
             artefact = self.annotate("feed", feed, "source_quality_issue", rationale, user, finding["finding_id"])
+        if (artefact or {}).get("duplicate"):
+            earlier = next((d for d in self.decisions_for(finding["finding_id"])
+                            if d["artefact_id"] == (artefact.get("rule_id") or artefact.get("annotation_id"))), None)
+            if earlier:
+                return {"decision_id": earlier["decision_id"], "decision": decision, "artefact": artefact,
+                        "duplicate": True}
         artefact_id = (artefact or {}).get("rule_id") or (artefact or {}).get("annotation_id")
         self._write("INSERT INTO decisions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (decision_id, finding["finding_id"], decision, rationale, user, _now(), session_id,
@@ -351,7 +397,13 @@ class StateStore:
 
     def annotate(self, entity_dim: str, entity: str, label: str, note: str, user: str,
                  finding_id: str | None = None) -> dict[str, Any]:
-        """Attach a label (e.g. 'watch') to an entity in the world model."""
+        """Attach a label (e.g. 'watch') to an entity in the world model (once per finding: a repeat is the same one)."""
+        if finding_id:
+            same = self._rows("SELECT * FROM annotations WHERE entity_dim = ? AND entity = ? AND label = ? AND finding_id = ?",
+                              (entity_dim, entity, label, finding_id))
+            if same:
+                return {"annotation_id": same[0]["annotation_id"], "entity_dim": entity_dim, "entity": entity,
+                        "label": label, "duplicate": True}
         annotation_id = "a-" + uuid.uuid4().hex[:10]
         self._write("INSERT INTO annotations VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (annotation_id, entity_dim, entity, label, note, user, _now(), finding_id))
@@ -366,6 +418,10 @@ class StateStore:
         The closure is kept against the *findings*, because an incident id is a hash of its members and changes when
         a re-trawl groups them differently.
         """
+        again = next((c for c in self.closures() if c["decision_id"] == decision_id), None)
+        if again:
+            return {"closure_id": again["closure_id"], "incident_id": again["incident_id"],
+                    "finding_ids": again["finding_ids"], "duplicate": True}
         closure_id = "c-" + uuid.uuid4().hex[:10]
         self._write("INSERT INTO closures VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (closure_id, incident_id, json.dumps(sorted(finding_ids)), decision_id, rule_id, decision, user,

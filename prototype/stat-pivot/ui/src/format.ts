@@ -12,6 +12,13 @@ export function num(value: number | null | undefined, digits = 0): string {
   return value.toLocaleString('en-GB', { maximumFractionDigits: digits });
 }
 
+/** Seconds in plain words: "45 seconds", "21 minutes", "2.5 hours". */
+export function duration(seconds: number): string {
+  if (seconds < 90) return `${Math.round(seconds)} seconds`;
+  if (seconds < 5400) return `${Math.round(seconds / 60)} minutes`;
+  return `${(seconds / 3600).toFixed(1)} hours`;
+}
+
 export function measureLabel(measure: string): string {
   return ({
     count: 'events',

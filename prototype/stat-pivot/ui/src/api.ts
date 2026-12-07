@@ -1,5 +1,5 @@
 // Thin client for the backend API. The analyst's name is sent with every request (prototype identity).
-import type { AssessmentStatus, Finding, HealthPeriod, ClosedIncident, EntityHit, StageView, EntityPage, Graph, Incident, IncidentView, NewNormalOptions, NewSystem, Ontology, Overview, PivotSpec, Rule, RuleDraft, SessionView, StepEntry } from './types';
+import type { AssessmentStatus, Finding, HealthPeriod, ClosedIncident, EntityHit, StageView, EntityPage, Graph, Incident, IncidentView, NewNormalOptions, NewSystem, Ontology, Overview, PivotSpec, Rule, RuleDetail, RuleDraft, SessionView, StepEntry } from './types';
 
 const USER_KEY = 'statpivot.user';
 
@@ -62,9 +62,11 @@ export const api = {
     call<{ decision_id: string; artefact: Record<string, unknown> | null; closure?: { incident_id: string } | null }>('POST',
       `/api/sessions/${encodeURIComponent(sessionId)}/decision`, { decision, rationale, rule, ai_draft: aiDraft }),
   rules: (includeRevoked: boolean) => call<Rule[]>('GET', `/api/rules?include_revoked=${includeRevoked}`),
+  rule: (ruleId: string) => call<RuleDetail>('GET', `/api/rules/${encodeURIComponent(ruleId)}`),
   revoke: (ruleId: string, reason: string) => call<Rule>('POST', `/api/rules/${encodeURIComponent(ruleId)}/revoke`, { reason }),
-  newNormal: (sessionId: string) =>
-    call<NewNormalOptions>('GET', `/api/sessions/${encodeURIComponent(sessionId)}/new-normal`),
+  /** ``quick`` returns the options at once with a rule-based recommendation; without it the engine is asked too. */
+  newNormal: (sessionId: string, quick = false) =>
+    call<NewNormalOptions>('GET', `/api/sessions/${encodeURIComponent(sessionId)}/new-normal${quick ? '?quick=true' : ''}`),
   newNormalPreview: (sessionId: string, scope: { column: string; value: string }[], weekdays: number[] | null,
     hours: number[] | null, level: number) =>
     call<NonNullable<NewNormalOptions['preview']>>('POST', `/api/sessions/${encodeURIComponent(sessionId)}/new-normal/preview`,

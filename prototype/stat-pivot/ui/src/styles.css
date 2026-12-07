@@ -117,3 +117,15 @@ nav.top .muted { color: #9aa6b4; }
 
 .gap-item + .gap-item { margin-top: 0.8rem; padding-top: 0.8rem; border-top: 1px solid var(--line); }
 .gap-item .facts { margin: 0.2rem 0; }
+
+.new-normal .tolerates { display: block; margin-top: 0.2rem; padding: 0.25rem 0.5rem; background: #f4f7fb; border-radius: 4px; }
+.new-normal.active .candidates label.chosen .tolerates { background: #e3eefb; }
+.new-normal .candidates .badge { margin-left: 0.4rem; }
+
+.graph-wrap { position: relative; }
+.rules-hover { position: absolute; z-index: 5; width: 320px; max-height: 18rem; overflow: auto; background: #fff;
+  border: 1px solid #3a9a5a; border-radius: 6px; padding: 0.5rem 0.7rem; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18); }
+.rules-hover ul { margin: 0.3rem 0 0; padding-left: 1.1rem; }
+.rules-hover li { margin-bottom: 0.45rem; }
+.rules-hover .why { display: block; font-size: 0.85rem; }
+.rule-page .panel { margin-bottom: 0.8rem; }

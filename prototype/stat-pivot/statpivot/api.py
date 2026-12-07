@@ -184,8 +184,10 @@ def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = N
         return service.draft_decision(session_id, body.decision)
 
     @app.get("/api/sessions/{session_id}/new-normal")
-    def new_normal(session_id: str, _: str = Depends(current_user)) -> dict[str, Any]:
-        return service.new_normal_options(session_id)
+    def new_normal(session_id: str, quick: bool = False, _: str = Depends(current_user)) -> dict[str, Any]:
+        """The options for what a finding could be the new normal of. ``quick`` skips the model: the options and a
+        rule-based recommendation come back at once, and the page asks again without it for the model's."""
+        return service.new_normal_options(session_id, advise=not quick)
 
     @app.post("/api/sessions/{session_id}/new-normal/preview")
     def new_normal_preview(session_id: str, body: NewNormalPreview, _: str = Depends(current_user)) -> dict[str, Any]:
@@ -216,17 +218,25 @@ def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = N
     def entities(q: str = "", kind: str | None = None) -> list[dict[str, Any]]:
         return service.store.entities(q, kind)
 
+    def rule_view(rule: dict[str, Any]) -> dict[str, Any]:
+        """A rule as the pages show it: what it is in words, what it is about, and the incident it was recorded from."""
+        from statpivot.graph import rule_nodes
+        from statpivot.state import describe_artefact
+
+        incident_id = service.store.incident_id_for_finding(rule["finding_id"]) if rule.get("finding_id") else None
+        return {**rule, "nodes": rule_nodes(rule), "summary": describe_artefact(rule), "incident_id": incident_id}
+
     @app.get("/api/entities/{kind}/{name:path}")
     def entity(kind: str, name: str) -> dict[str, Any]:
-        from statpivot.graph import rule_nodes
-
         found = service.store.entity(kind, name)
         if not found:
             raise NotFound(f"No {kind} named {name}")
-        # The known behaviours, new normals and declarations recorded about this entity (or a scope that includes it).
+        # The known behaviours, new normals and declarations recorded about this entity (or a scope that includes it),
+        # each with the reason the analyst gave, so the graph can list them and link to each one.
         node = f"{kind}:{name}"
-        found["rules"] = [{k: r[k] for k in ("rule_id", "kind", "body", "user", "reason")}
-                          for r in service.state.list_rules() if node in rule_nodes(r)]
+        found["rules"] = [{k: r[k] for k in ("rule_id", "kind", "body", "user", "reason", "summary", "created",
+                                             "incident_id")}
+                          for r in map(rule_view, service.state.list_rules()) if node in r["nodes"]]
         return found
 
     @app.get("/api/closed")
@@ -256,10 +266,20 @@ def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = N
 
     @app.get("/api/rules")
     def rules(include_revoked: bool = False) -> list[dict[str, Any]]:
-        from statpivot.graph import rule_nodes
-
         # Each rule says which entities of the graph it is about, so the Rules page can link to them.
-        return [{**rule, "nodes": rule_nodes(rule)} for rule in service.state.list_rules(include_revoked=include_revoked)]
+        return [rule_view(rule) for rule in service.state.list_rules(include_revoked=include_revoked)]
+
+    @app.get("/api/rules/{rule_id}")
+    def rule(rule_id: str) -> dict[str, Any]:
+        """One rule with its history and the decision that made it: the page every list of rules links to."""
+        found = service.state.get_rule(rule_id)
+        if not found:
+            raise NotFound(f"No rule {rule_id}")
+        decision = next((d for d in service.state.decisions_for(found["finding_id"])
+                         if d["artefact_id"] == rule_id), None) if found.get("finding_id") else None
+        return {**rule_view(found), "history": service.state.rule_history(rule_id),
+                "decision": decision and {k: decision[k] for k in ("decision_id", "decision", "rationale", "user",
+                                                                     "created")}}
 
     @app.get("/api/rules/{rule_id}/history")
     def rule_history(rule_id: str) -> list[dict[str, Any]]:

@@ -1,12 +1,13 @@
 // Decision panel: the analyst chooses an outcome; the AI drafts the rule; the analyst edits and saves it.
 // Nothing is saved without an explicit click and a rationale. Rules are always scoped, capped and expiring.
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { api } from './api';
 import { measureLabel, num } from './format';
 import { NewNormalForm } from './NewNormalForm';
 import type { Finding, NewNormalValue, RuleDraft } from './types';
 
 const NEEDS_RULE = new Set(['benign_expected']);
+const MIN_RATIONALE = 10;      // characters; the server insists on the same
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export function DecisionPanel({ sessionId, finding, options, onDecided }: {
@@ -26,6 +27,8 @@ export function DecisionPanel({ sessionId, finding, options, onDecided }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [normal, setNormal] = useState<NewNormalValue | null>(null);
+  const [recorded, setRecorded] = useState(false);
+  const inFlight = useRef(false);          // a second click (or submit) while the first is still being saved does nothing
 
   const askDraft = async () => {
     setBusy(true);
@@ -33,8 +36,7 @@ export function DecisionPanel({ sessionId, finding, options, onDecided }: {
     try {
       const { draft: d } = await api.draft(sessionId, decision || null);
       setDraft(d);
-      setDecision(d.decision);
-      setRationale(d.rationale);
+      setDecision(d.decision);                  // the assistant suggests the settings; the reason is the analyst's
       setCeiling(d.rule.ceiling !== null ? String(d.rule.ceiling) : '');
       setWeekdays(d.rule.weekdays ?? []);
       setHours(d.rule.hours && d.rule.hours.length === 2 ? d.rule.hours : null);
@@ -48,6 +50,8 @@ export function DecisionPanel({ sessionId, finding, options, onDecided }: {
   };
 
   const save = async () => {
+    if (inFlight.current || recorded) return;
+    inFlight.current = true;
     setBusy(true);
     setError(null);
     const rule: Record<string, unknown> = { expires_days: expiresDays };
@@ -63,10 +67,12 @@ export function DecisionPanel({ sessionId, finding, options, onDecided }: {
       const outcome = await api.decide(sessionId, decision, rationale, rule, draft);
       const what = outcome.artefact ? ` Created ${String(outcome.artefact.kind ?? outcome.artefact.label ?? 'record')}.` : '';
       const closed = outcome.closure ? ' The whole incident is closed.' : '';
+      setRecorded(true);
       onDecided(`Decision recorded.${what}${closed}`);
     } catch (e) {
       setError((e as Error).message);
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
@@ -100,9 +106,10 @@ export function DecisionPanel({ sessionId, finding, options, onDecided }: {
           </div>
         </fieldset>
       )}
-      {decision === 'benign_new_normal' && (
-        <NewNormalForm sessionId={sessionId} onChange={setNormal}
-          onAdvice={(text) => setRationale((current) => current || text)} />
+      {/* The options for "the new normal" are shown straight away (no need to draft first); choosing one selects that outcome. */}
+      {(decision === '' || decision === 'benign_new_normal') && (
+        <NewNormalForm sessionId={sessionId} active={decision === 'benign_new_normal'}
+          onActivate={() => setDecision('benign_new_normal')} onChange={setNormal} />
       )}
       {decision === 'data_quality' && (
         <label>Feed<input value={feed} onChange={(e) => setFeed(e.target.value)} /></label>
@@ -112,14 +119,17 @@ export function DecisionPanel({ sessionId, finding, options, onDecided }: {
           <input type="number" min={1} max={365} value={expiresDays} onChange={(e) => setExpiresDays(Number(e.target.value))} />
         </label>
       )}
-      <label className="block">Rationale (required)
-        <textarea value={rationale} maxLength={2000} onChange={(e) => setRationale(e.target.value)} />
+      <label className="block">Why is this fine? (required, in your own words)
+        <textarea value={rationale} maxLength={2000} onChange={(e) => setRationale(e.target.value)}
+          placeholder="What you know that the data cannot show: for example, this feed always arrives late on Mondays because the supplying team has a meeting." />
       </label>
-      {draft && <p className="muted small">Drafted by the assistant. Review it: you are the one deciding.</p>}
+      <p className="muted small">This is what the next analyst reads when they meet this rule. The assistant can suggest the
+        settings above, but only you know the reason, so it does not write this.</p>
+      {draft && <p className="muted small">The settings were suggested by the assistant. Review them: you are the one deciding.</p>}
       {error && <p className="error-text" role="alert">{error}</p>}
-      <button onClick={save} disabled={busy || !decision || !rationale.trim() || (NEEDS_RULE.has(decision) && !ceiling)
+      <button onClick={save} disabled={busy || recorded || !decision || rationale.trim().length < MIN_RATIONALE || (NEEDS_RULE.has(decision) && !ceiling)
         || (decision === 'benign_new_normal' && !normal)}>
-        Record decision
+        {recorded ? 'Decision recorded' : 'Record decision'}
       </button>
     </section>
   );
