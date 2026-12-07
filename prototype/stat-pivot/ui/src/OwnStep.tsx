@@ -1,12 +1,15 @@
 // Analyst-built step ("pivot on anything") and a free-text question to the AI.
 // The step builder produces the same pivot spec the AI produces, so both are validated and run identically.
 import { useState } from 'react';
-import type { Finding, Ontology, PivotSpec } from './types';
+import type { Exchange, Finding, Ontology, PivotSpec } from './types';
 
-export function OwnStep({ ontology, finding, busy, onRun, onAsk }: {
+export function OwnStep({ ontology, finding, busy, asking, conversation, onRun, onAsk }: {
   ontology: Ontology | null;
   finding: Finding;
   busy: boolean;
+  /** The question being answered right now (the model can take a while), shown at once so the page is never silent. */
+  asking: string | null;
+  conversation: Exchange[];
   onRun: (spec: PivotSpec) => void;
   onAsk: (question: string) => void;
 }) {
@@ -66,8 +69,24 @@ export function OwnStep({ ontology, finding, busy, onRun, onAsk }: {
       <form className="form-row ask" onSubmit={(e) => { e.preventDefault(); if (question.trim()) { onAsk(question.trim()); setQuestion(''); } }}>
         <input aria-label="Ask the assistant" placeholder="Ask the assistant, e.g. are the new users all in one department?"
           value={question} maxLength={1000} onChange={(e) => setQuestion(e.target.value)} />
-        <button type="submit" disabled={busy || !question.trim()}>Ask</button>
+        <button type="submit" disabled={busy || !question.trim()}>{asking ? 'Asking…' : 'Ask'}</button>
       </form>
+      <ol className="conversation" aria-live="polite">
+        {conversation.map((x, i) => (
+          <li key={`${x.at}-${i}`}>
+            <p className="q"><strong>You asked:</strong> {x.question}</p>
+            <p className={`a ${x.error ? 'error-text' : ''}`}>
+              {x.answer ?? 'The assistant gave no direct answer. See the updated assessment above.'}</p>
+          </li>
+        ))}
+        {asking && (
+          <li className="pending">
+            <p className="q"><strong>You asked:</strong> {asking}</p>
+            <p className="a muted">The assistant is working on it: it can look things up as well as read what has been
+              found, so this can take a minute…</p>
+          </li>
+        )}
+      </ol>
     </section>
   );
 }

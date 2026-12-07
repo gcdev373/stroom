@@ -16,12 +16,12 @@ from pathlib import Path
 from typing import Any
 
 DECISIONS = {
-    "benign_expected": "Benign - expected behaviour (add a known-behaviour rule)",
-    "benign_one_off": "Benign - one-off (exclude the window from the baseline)",
-    "benign_new_normal": "Benign - the new normal (reset the baseline from a date)",
-    "data_quality": "Explained by data quality (mark against the source)",
-    "escalate": "Escalate / of interest (watch the entity)",
-    "unsure": "Not sure (keep open)",
+    "benign_expected": "Benign: expected behaviour (a known-behaviour rule)",
+    "benign_one_off": "Benign: a one-off (leave it out of the baseline)",
+    "benign_new_normal": "Benign: the new normal (declare what is now normal)",
+    "data_quality": "Explained by data quality (mark it against the source)",
+    "escalate": "Escalate: of interest (watch the entity)",
+    "unsure": "Not sure (keep it open)",
 }
 # Outcomes that end the matter: the whole incident is closed when one is recorded.
 CLOSING_DECISIONS = ("benign_expected", "benign_one_off", "benign_new_normal")
@@ -52,44 +52,12 @@ MIN_RATIONALE = 10            # characters: a decision is recorded with the anal
 LEVEL_KINDS = ("daily", "delay", "floor")
 
 
-def _duration(seconds: float) -> str:
-    if seconds < 90:
-        return f"{seconds:g} seconds"
-    if seconds < 5400:
-        return f"{seconds / 60:.0f} minutes"
-    return f"{seconds / 3600:.1f} hours"
-
-
-def _window_words(body: dict[str, Any]) -> str:
-    if not (body.get("weekdays") or body.get("hours")):
-        return ""
-    days = "".join("MTWTFSS"[d - 1] for d in body.get("weekdays") or [])
-    hours = f" {body['hours'][0]:02d}:00-{body['hours'][1]:02d}:59" if body.get("hours") else ""
-    return f", {days or 'every day'}{hours}"
-
-
 def describe_artefact(artefact: dict[str, Any]) -> str:
     """One line saying what a decision or rule is: used in the Closed view, the audit trail and the graph's hover."""
-    body = artefact.get("body") or {}
-    kind = artefact.get("kind")
-    what = f"{body.get('entity_dim', '')} {body.get('entity', '')}".strip()
-    if kind == "new_normal":
-        from statpivot.scopes import scope_label
+    from statpivot.words import explain_rule
 
-        who, level, when = scope_label(body["scope"]), body["level"], _window_words(body)
-        if body.get("level_kind") == "delay":
-            return f"New normal for {who}: up to {_duration(level)} late{when}"
-        if body.get("level_kind") == "floor":
-            return f"New normal for {who}: at least {level:g} events{when}"
-        return f"New normal for {who}: up to {level:g} events a day{when}"
-    if kind == "known_behaviour":
-        cap = f": up to {body['ceiling']:g}" if body.get("ceiling") is not None else ""
-        return f"Known behaviour of {what}{cap}{_window_words(body)}"
-    if kind == "baseline_exclusion":
-        return f"{what} left out of its baseline from {str(body.get('start', ''))[:16]} to {str(body.get('end', ''))[:16]}"
-    if kind == "system_live":
-        return f"{body.get('entity', '')} declared live from {str(body.get('start', ''))[:16]}"
-    return str(kind or "recorded")
+    kind = str(artefact.get("kind") or "")
+    return explain_rule(kind, artefact.get("body") or {}) if kind else "recorded"
 
 
 class StateError(ValueError):
@@ -206,6 +174,8 @@ class StateStore:
         clean: dict[str, Any] = {"scope": scope, "entity_dim": entity_dim, "entity": entity, "level": level}
         if body.get("level_kind") in LEVEL_KINDS and body["level_kind"] != "daily":
             clean["level_kind"] = body["level_kind"]       # a feed's delay or volume floor, not a per-day maximum
+            if body.get("per") in ("hour", "day"):
+                clean["per"] = body["per"]
         for key in ("action", "measure", "kind"):
             if body.get(key) not in (None, "", "*"):
                 clean[key] = body[key]

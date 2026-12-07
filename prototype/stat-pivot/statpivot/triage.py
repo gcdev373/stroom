@@ -58,8 +58,11 @@ Rules:
 ASSESSMENT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["headline", "what_happened", "significance", "hypotheses", "caveats", "steps"],
+    "required": ["headline", "what_happened", "significance", "hypotheses", "caveats", "steps", "answer"],
     "properties": {
+        "answer": {"type": ["string", "null"],
+                   "description": "A direct answer to the analyst's question, in two to four sentences citing step ids; "
+                                  "null when no question was asked"},
         "headline": {"type": "string"},
         "what_happened": {"type": "string"},
         "significance": {"type": "string", "enum": ["low", "medium", "high"]},
@@ -336,7 +339,9 @@ class LlmEngine:
 
     def update(self, context: dict[str, Any], trail: list[dict[str, Any]], question: str | None,
                tools: Tools) -> dict[str, Any]:
-        ask = ("The analyst asks: " + question[:1000]) if question else "Update your assessment from the new evidence."
+        ask = (("The analyst asks: " + question[:1000] + "\nAnswer it directly in 'answer' first, using the evidence "
+                "and tools; if the data cannot answer it, say so and say what would.")
+               if question else "Update your assessment from the new evidence. Set 'answer' to null.")
         messages = [{"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": data_block("finding_context", context)},
                     {"role": "user", "content": "Evidence so far:\n" + data_block("trail", trail)},

@@ -69,7 +69,7 @@ def test_a_decision_closes_the_whole_incident_at_once_and_a_retrawl_keeps_it_clo
     assert incident["incident_id"] not in {i["incident_id"] for i in client.get("/api/incidents").json()}
     closed = client.get("/api/closed").json()
     assert closed[0]["incident_id"] == incident["incident_id"] and closed[0]["active"]
-    assert closed[0]["summary"].startswith("New normal for the user u0712")
+    assert closed[0]["summary"].startswith("New normal: up to") and "by u0712" in closed[0]["summary"]
     assert client.post("/api/retrawl", headers=USER).status_code == 200
     assert incident["actor"] not in {i["actor"] for i in client.get("/api/incidents").json()}
 

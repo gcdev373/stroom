@@ -42,10 +42,12 @@ def test_scopes_are_validated_and_people_scopes_are_recognised():
     assert is_people_scope(scope) and primary_entity(scope) == ("user", "u1")
     assert not is_people_scope(clean_scope([{"column": "system", "value": "Payroll"}]))
     for bad in ([], [{"column": "password", "value": "x"}], [{"column": "user_id", "value": ""}],
-                [{"column": "user_id", "value": "a"}, {"column": "user_id", "value": "b"}],
-                [{"column": "user_id", "value": "a"}, {"column": "client_ip", "value": "b"}, {"column": "system", "value": "c"}]):
+                [{"column": "user_id", "value": "a"}, {"column": "user_id", "value": "b"}]):
         with pytest.raises(ScopeError):
             clean_scope(bad)
+    # Any combination of the activity's dimensions is allowed: the user, their machine and the application together.
+    assert len(clean_scope([{"column": "user_id", "value": "a"}, {"column": "client_ip", "value": "b"},
+                            {"column": "system", "value": "c"}])) == 3
     assert window_sql([1, 2], [8, 17]) == "isodow(hour) IN (1, 2) AND hour(hour) BETWEEN 8 AND 17"
 
 

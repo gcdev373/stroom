@@ -61,6 +61,17 @@ class MarkLive(BaseModel):
     expected_actions: list[str] | None = None
 
 
+class NewNormalEvaluate(BaseModel):
+    scope: list[dict[str, str]]
+    window: str | None = None
+    custom: dict[str, Any] | None = None
+
+
+class OutcomeExplain(BaseModel):
+    decision: str
+    rule: dict[str, Any] = {}
+
+
 class NewNormalPreview(BaseModel):
     scope: list[dict[str, str]]
     weekdays: list[int] | None = None
@@ -188,6 +199,14 @@ def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = N
         """The options for what a finding could be the new normal of. ``quick`` skips the model: the options and a
         rule-based recommendation come back at once, and the page asks again without it for the model's."""
         return service.new_normal_options(session_id, advise=not quick)
+
+    @app.post("/api/sessions/{session_id}/new-normal/evaluate")
+    def new_normal_evaluate(session_id: str, body: NewNormalEvaluate, _: str = Depends(current_user)) -> dict[str, Any]:
+        return service.evaluate_new_normal(session_id, body.scope, body.window, body.custom)
+
+    @app.post("/api/sessions/{session_id}/outcome/explain")
+    def outcome_explain(session_id: str, body: OutcomeExplain, _: str = Depends(current_user)) -> dict[str, Any]:
+        return service.explain_outcome(session_id, body.decision, body.rule)
 
     @app.post("/api/sessions/{session_id}/new-normal/preview")
     def new_normal_preview(session_id: str, body: NewNormalPreview, _: str = Depends(current_user)) -> dict[str, Any]:

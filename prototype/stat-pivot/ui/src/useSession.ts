@@ -12,6 +12,7 @@ export function useSession(findingId: string, incidentId?: string) {
   const [view, setView] = useState<SessionView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [asking, setAsking] = useState<string | null>(null);      // the question being answered, shown while we wait
 
   useEffect(() => {
     let cancelled = false;
@@ -53,8 +54,14 @@ export function useSession(findingId: string, incidentId?: string) {
   });
 
   const ask = (question: string | null) => guard(async () => {
-    if (view) setView(await api.ask(view.session_id, question));
+    if (!view) return;
+    setAsking(question);
+    try {
+      setView(await api.ask(view.session_id, question));
+    } finally {
+      setAsking(null);
+    }
   });
 
-  return { view, busy, error, setError, runStep, ask };
+  return { view, busy, error, setError, runStep, ask, asking };
 }

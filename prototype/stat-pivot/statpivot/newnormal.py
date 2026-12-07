@@ -117,28 +117,31 @@ def preview(con: duckdb.DuckDBPyConnection, items: list[dict[str, str]], weekday
             "days_over_level": sum(1 for n in counts if n > level)}
 
 
-def _words(items: list[dict[str, str]]) -> tuple[str, str]:
-    """(who or what is tolerated, what stays watched) in plain words for a scope."""
-    columns = [i["column"] for i in items]
-    who = scope_label(items)
-    if len(items) > 1:
-        return who, "the same user on any other machine, and anyone else on this machine"
-    column = columns[0]
-    return who, {
-        "user_id": "everyone else; and this user is tolerated on every machine, so the same thing from a new machine would not alert",
-        "client_ip": "every other machine; but anyone who uses this machine is tolerated",
-        "src_host": "every other host; but anyone who uses this one is tolerated",
-        "src_ip": "every other address",
-        "department": "other departments; but everyone in this one is tolerated, including people who did not do this",
-        "device": "other servers", "system": "other applications; but every user of this one is tolerated",
-        "feed": "other feeds"}.get(column, "everything else")
-
-
 def _unit(finding: dict[str, Any]) -> str:
-    from statpivot.incidents import _plural
+    from statpivot.scopes import things
 
-    action = finding.get("action")
-    return "events" if action in (None, "*") else _plural(action, 2)
+    return things(finding.get("action"))
+
+
+def dimensions(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What the activity was by, from and against: for each dimension the value that accounts for most of it, with its
+    share (however small: the page says how much of the incident a ticked combination covers). These are the tick boxes:
+    any combination of them is a scope the analyst can choose."""
+    from statpivot.scopes import DIMENSION_WORDS
+
+    out = []
+    for column in ACTIVITY_COLUMNS:
+        values: Counter[str] = Counter()
+        for r in rows:
+            if r[column]:
+                values[r[column]] += r["events"]
+        if not values:
+            continue
+        value, n = values.most_common(1)[0]
+        share = n / (sum(values.values()) or 1)
+        out.append({"column": column, "name": DIMENSION_WORDS[column]["name"], "value": value,
+                    "share": round(share, 3), "values": len(values)})
+    return out
 
 
 def _share_of(rows: list[dict[str, Any]], items: list[dict[str, str]]) -> float:
@@ -197,25 +200,55 @@ def candidates(con: duckdb.DuckDBPyConnection, finding: dict[str, Any], working:
         share = _share_of(rows, pair)
         if share >= MIN_SHARE and len(machines) == 1 or share >= CLOSE_SHARE:
             found.append((pair, share))
-    out = []
-    for items, share in found:
-        others = len({r["user_id"] for r in rows if _matches(r, items[:1]) and r["user_id"]}) - 1
-        options = window_options(rows, items, working)
-        window = default_window(items, options)
-        chosen = options[window]
-        mine = [r for r in rows if _matches(r, items) and _in_window(r, chosen["weekdays"], chosen["hours"])]
-        out.append({
-            "scope": items, "label": scope_label(items), "kind": scope_kind(items), "share": round(share, 3),
-            "other_users": max(others, 0), "why": _explain(items, share, rows, max(others, 0)),
-            "window": window, "windows": options, "observed_per_day": per_day_max(mine),
-            "outside_working_hours": is_people_scope(items) and window != "working_hours",
-            "level": options[window]["level"],
-            "dimension": COLUMN_DIM[items[0]["column"]] if len(items) == 1 else "pair",
-            "tolerated": _words(items)[0], "still_alerts": _words(items)[1], "unit": _unit(finding),
-            "level_kind": "daily", "per": "day",
-        })
+    offered = [d["column"] for d in dimensions(rows)]
+    out = [candidate_for(rows, items, share, finding, working, offered) for items, share in found]
     out.sort(key=lambda c: (SPECIFICITY[c["kind"]], -c["share"], c["label"]))
     return _dedupe(out)
+
+
+def candidate_for(rows: list[dict[str, Any]], items: list[dict[str, str]], share: float, finding: dict[str, Any],
+                  working: dict[str, Any], offered: list[str]) -> dict[str, Any]:
+    """One scope with everything the form needs: its share, windows, default level and what it tolerates."""
+    from statpivot.words import explain
+
+    others = len({r["user_id"] for r in rows if _matches(r, items[:1]) and r["user_id"]}) - 1
+    options = window_options(rows, items, working)
+    window = default_window(items, options)
+    chosen = options[window]
+    mine = [r for r in rows if _matches(r, items) and _in_window(r, chosen["weekdays"], chosen["hours"])]
+    return {
+        "scope": items, "label": scope_label(items), "kind": scope_kind(items), "share": round(share, 3),
+        "other_users": max(others, 0), "why": _explain(items, share, rows, max(others, 0)),
+        "window": window, "windows": options, "observed_per_day": per_day_max(mine),
+        "outside_working_hours": is_people_scope(items) and window != "working_hours",
+        "level": chosen["level"], "dimension": COLUMN_DIM[items[0]["column"]] if len(items) == 1 else "pair",
+        "unit": _unit(finding), "level_kind": "daily", "per": "day",
+        **explain(items, offered, _unit(finding), chosen["level"], "daily", "day", chosen["weekdays"], chosen["hours"])}
+
+
+def evaluate(con: duckdb.DuckDBPyConnection, finding: dict[str, Any], working: dict[str, Any],
+             items: list[dict[str, str]], window: str | None = None, custom: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Any combination of the activity's dimensions, worked out afresh: the defaults for it, or (``custom``) the
+    analyst's own level, days and hours, with the sentences saying what it tolerates and what would still alert."""
+    from statpivot import feednormal
+    from statpivot.words import explain
+
+    if feednormal.is_feed_finding(finding):
+        return feednormal.evaluate(con, finding, working, items, window, custom)
+    rows = activity(con, finding)
+    offered = [d["column"] for d in dimensions(rows)]
+    share = _share_of(rows, items) if rows else 0.0
+    cand = candidate_for(rows, items, share, finding, working, offered)
+    name = window if window in cand["windows"] else cand["window"]
+    chosen = cand["windows"][name]
+    level, days, hours = chosen["level"], chosen["weekdays"], chosen["hours"]
+    if custom:
+        level, days, hours = float(custom["level"]), custom.get("weekdays"), custom.get("hours")
+    cand.update(explain(items, offered, cand["unit"], level, "daily", "day", days, hours))
+    cand.update({"window": name, "level": level, "covers_incident": share >= CLOSE_SHARE,
+                 "chosen": {"window": name, "level": level, "weekdays": days, "hours": hours},
+                 "preview": preview(con, items, days, hours, level, datetime.fromisoformat(str(finding["bucket"])))})
+    return cand
 
 
 def _dedupe(options: list[dict[str, Any]]) -> list[dict[str, Any]]:

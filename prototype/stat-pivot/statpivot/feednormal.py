@@ -134,35 +134,75 @@ def _why(finding: dict[str, Any], rows: list[tuple[Any, ...]], endpoint: tuple[s
     return f"The delay is the feed's: it is not confined to one server or machine{spread}." + often
 
 
-def candidates(con: duckdb.DuckDBPyConnection, finding: dict[str, Any], working: dict[str, Any]) -> list[dict[str, Any]]:
-    """The feed, and the one server or machine the delay is confined to (if any). Narrowest first."""
+def _candidate(finding: dict[str, Any], rows: list[tuple[Any, ...]], past: list[dict[str, Any]],
+               options: dict[str, Any], items: list[dict[str, str]], share: float,
+               endpoint: tuple[str, str, float] | None, window: str, offered: list[str]) -> dict[str, Any]:
+    from statpivot.words import explain
+
+    latency = finding["kind"] == "latency"
+    worst = (max if latency else min)((h["value"] for h in past), default=0)
+    kind, per = ("delay" if latency else "floor"), ("hour" if finding["grain"] == "hour" else "day")
+    chosen = options[window]
+    return {
+        "scope": items, "label": scope_label(items), "kind": scope_kind(items), "share": round(share, 3),
+        "other_users": 0, "why": _why(finding, rows, endpoint, past), "window": window, "windows": options,
+        "observed_per_day": worst, "outside_working_hours": False, "level": chosen["level"],
+        "dimension": COLUMN_DIM[items[0]["column"]], "unit": "seconds" if latency else "events",
+        "level_kind": kind, "per": per,
+        **explain(items, offered, "events", chosen["level"], kind, per, chosen["weekdays"], chosen["hours"])}
+
+
+def _setup(con: duckdb.DuckDBPyConnection, finding: dict[str, Any], working: dict[str, Any]):
     rows = late_sources(con, finding) if finding["kind"] == "latency" else []
     past = history(con, finding)
     options = windows(past, working, finding)
     days = {h["hour"].isoweekday() for h in past}
     window = "observed" if len(past) >= 3 and len(days) <= 2 else "all"     # recurring on a day or two: a rota
-    latency = finding["kind"] == "latency"
-    worst = (max if latency else min)((h["value"] for h in past), default=0)
+    return rows, past, options, window, [e for e in endpoints(rows)]
+
+
+def candidates(con: duckdb.DuckDBPyConnection, finding: dict[str, Any], working: dict[str, Any]) -> list[dict[str, Any]]:
+    """The feed, and the one server or machine the delay is confined to (if any). Narrowest first."""
+    rows, past, options, window, found = _setup(con, finding, working)
+    offered = ["feed"] + [c for c, _, _ in found]
     shapes: list[tuple[list[dict[str, str]], float, tuple[str, str, float] | None]] = [
-        ([{"column": c, "value": v}], s, (c, v, s)) for c, v, s in endpoints(rows)]
+        ([{"column": c, "value": v}], s, (c, v, s)) for c, v, s in found]
     shapes.append(([{"column": "feed", "value": finding["entity"]}], 1.0, None))
-    out = []
-    for items, share, endpoint in shapes:
-        who = scope_label(items)
-        if endpoint is not None:
-            keeps = "the rest of the feed, and this source when it is later than that"
-        elif latency:
-            keeps = "every other feed, and this feed when it is later than that"
-        else:
-            keeps = "every other feed, and this feed when it sends less than that"
-        out.append({
-            "scope": items, "label": who, "kind": scope_kind(items), "share": round(share, 3), "other_users": 0,
-            "why": _why(finding, rows, endpoint, past), "window": window, "windows": options,
-            "observed_per_day": worst, "outside_working_hours": False, "level": options[window]["level"],
-            "dimension": COLUMN_DIM[items[0]["column"]], "tolerated": who, "still_alerts": keeps,
-            "unit": "seconds" if latency else "events", "level_kind": "delay" if latency else "floor",
-            "per": "hour" if finding["grain"] == "hour" else "day"})
+    return [_candidate(finding, rows, past, options, items, share, endpoint, window, offered)
+            for items, share, endpoint in shapes]
+
+
+def dimensions(con: duckdb.DuckDBPyConnection, finding: dict[str, Any]) -> list[dict[str, Any]]:
+    """The tick boxes for a feed finding: the feed, and the server or machine the lateness is confined to."""
+    from statpivot.scopes import DIMENSION_WORDS
+
+    rows = late_sources(con, finding) if finding["kind"] == "latency" else []
+    out = [{"column": "feed", "name": "feed", "value": finding["entity"], "share": 1.0, "values": 1}]
+    out += [{"column": c, "name": DIMENSION_WORDS[c]["name"], "value": v, "share": round(s, 3), "values": 1}
+            for c, v, s in endpoints(rows)]
     return out
+
+
+def evaluate(con: duckdb.DuckDBPyConnection, finding: dict[str, Any], working: dict[str, Any],
+             items: list[dict[str, str]], window: str | None = None, custom: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The feed baseline for any combination of the feed and its endpoint, with the analyst's own level and window."""
+    from statpivot.words import explain
+
+    rows, past, options, default, found = _setup(con, finding, working)
+    offered = ["feed"] + [c for c, _, _ in found]
+    chosen_columns = {i["column"] for i in items}
+    endpoint = next(((c, v, s) for c, v, s in found if c in chosen_columns), None)
+    share = endpoint[2] if endpoint else 1.0
+    cand = _candidate(finding, rows, past, options, items, share, endpoint, default, offered)
+    name = window if window in options else default
+    level, days, hours = options[name]["level"], options[name]["weekdays"], options[name]["hours"]
+    if custom:
+        level, days, hours = float(custom["level"]), custom.get("weekdays"), custom.get("hours")
+    cand.update(explain(items, offered, "events", level, cand["level_kind"], cand["per"], days, hours))
+    cand.update({"window": name, "level": level, "covers_incident": True,
+                 "chosen": {"window": name, "level": level, "weekdays": days, "hours": hours},
+                 "preview": preview(con, finding, days, hours, level)})
+    return cand
 
 
 def preview(con: duckdb.DuckDBPyConnection, finding: dict[str, Any], weekdays: list[int] | None,

@@ -17,7 +17,7 @@ export function Triage({ findingId, step, ontology, incidentId, onStep, initialS
   /** A step to run as soon as the session is open (the suggested-step tile the analyst clicked). */
   initialSpec?: PivotSpec | null;
 }) {
-  const { view, busy, error, runStep, ask } = useSession(findingId, incidentId);
+  const { view, busy, error, runStep, ask, asking } = useSession(findingId, incidentId);
   const [notice, setNotice] = useState<string | null>(null);
   const opened = useRef(Date.now());
   const initialDone = useRef(false);
@@ -94,7 +94,7 @@ export function Triage({ findingId, step, ontology, incidentId, onStep, initialS
               onRun={(s) => run(s.spec, true)} onRefresh={() => ask(null)}
               onFocusStep={(id) => stepIndex[id] !== undefined && focus(stepIndex[id])} stepIndex={stepIndex} />
           )}
-          <OwnStep ontology={ontology} finding={f} busy={busy} onRun={(s) => run(s, false)} onAsk={(q) => ask(q)} />
+          <OwnStep ontology={ontology} finding={f} busy={busy} asking={asking} conversation={view.conversation ?? []} onRun={(s) => run(s, false)} onAsk={(q) => ask(q)} />
           <DecisionPanel sessionId={view.session_id} finding={f} options={view.decision_options}
             onDecided={(msg) => {
               const seconds = Math.round((Date.now() - opened.current) / 1000);

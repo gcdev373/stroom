@@ -29,7 +29,7 @@ Nothing here is wired into the Gradle build.
 cd prototype/stat-pivot
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m statpivot build          # entity map + 6 weeks of synthetic events + trawl (~10 s)
-.venv/bin/python -m pytest -q                # 161 tests, ~8 min
+.venv/bin/python -m pytest -q                # 175 tests, ~8 min
 
 (cd ui && npm ci && npm run build)            # builds ui/dist, served by the backend
 .venv/bin/python -m statpivot serve           # http://127.0.0.1:8765 (loopback only by default)
@@ -65,8 +65,12 @@ the model. It is labelled "mock AI" in the UI. Supply the LLM settings at run ti
    validated against the entity map and compiled to parameterised, read-only SQL (the model never writes SQL). You
    can build your own step from dropdowns or ask the assistant a question, and **Update from evidence** re-judges each
    explanation as supported, ruled out or open, linked to the steps that show it.
+   **Your own step** has "Ask": the question and the assistant's answer appear beneath it (the question straight away,
+   with a note that the model is working, then the answer, which also stays in the session). The assessment now has an
+   `answer` field for this; without a model the mock engine says so and summarises what the evidence shows.
 6. The **evidence trail** lists every step. Each view has its own URL, so back and forward walk the trail.
-7. **Decision**: choose an outcome, optionally "Draft with AI" (it suggests the *settings*; it never writes the reason),
+7. **Decision**: choose an outcome (each says what it tolerates and what still alerts), optionally "Suggest settings
+   with AI" (it suggests the *settings*; it never writes the reason),
    edit, and save with a rationale in your own words (at least a short sentence, enforced by the server: only you know
    what the data cannot show, e.g. "this feed is always late on Mondays because the supplier has a meeting"). Saving
    the same decision twice records it once. Benign outcomes
@@ -235,7 +239,22 @@ engine gives the same advice without a model. The options are shown as soon as t
 with AI" needed): `GET .../new-normal?quick=true` answers at once with the rule-based recommendation and the page then
 asks again for the model's, which replaces it unless the analyst has already chosen. Every option says what it
 **tolerates** ("the user svc-backup on the user's machine 10.250.0.10 doing up to 17 events a day, Mon-Fri 08:00-17:59")
-and what **still alerts** ("anything above that, and the same user on any other machine").
+and what **still alerts**. The sentences are built on the server (`statpivot/words.py`), in one grammar: activity is
+*by* someone, *from* a machine and *against* an application, never something an application "does", and a dimension left
+open is said to be open: "up to 6 searches a day **by** u0018, **from any machine**, **against** HR Portal, on
+Wednesdays, 07:00-15:59; still alerts: anything more than that, and the same activity by anyone else or against any
+other application". The same grammar describes stored rules (the Rules page, the Closed view, the graph's hover).
+
+**Choose the dimensions yourself.** Choosing an option ticks the dimensions it is about (the user, their machine, the
+department, the server, the application). Tick or untick any of them (`POST .../new-normal/evaluate`) and the sentence,
+the default level and windows, and the four-week preview are worked out afresh for that combination; typing your own
+level, days or hours keeps them. A scope can now name any combination of dimensions (it used to be at most two). Nothing
+is recorded until the analyst gives their reason and presses the button.
+
+**The other outcomes are explained the same way.** Expected behaviour, one-off, data quality, escalate and not-sure each
+show what they would tolerate and what would still alert from the start (`POST .../outcome/explain`, which also supplies
+the defaults: a ceiling 40% above what was seen, and working hours for something people do), and the chosen one updates
+as its settings change. The old "Outcome" drop-down is gone.
 
 **A late or quiet feed is the feed's baseline** (`statpivot/feednormal.py`). For a finding about a feed's receipt delay
 or volume the candidates are the feed itself or, when the late events come from one server or machine while the feed

@@ -78,6 +78,7 @@ export interface Assessment {
   hypotheses: Hypothesis[];
   caveats: string[];
   steps: ProposedStep[];
+  answer?: string | null;
   error?: boolean;
 }
 
@@ -107,8 +108,12 @@ export type TrailEntry =
 
 export interface HealthPeriod { feed: string; status: string; start: string; end: string; hours: number }
 
+/** A question the analyst asked and the assistant's answer to it. */
+export interface Exchange { question: string; answer: string | null; at: string; error: boolean }
+
 export interface SessionView {
   session_id: string;
+  conversation: Exchange[];
   finding: Finding;
   series: Series;
   context: {
@@ -154,9 +159,10 @@ export interface NewNormalCandidate {
   observed_per_day: number;
   level: number;
   outside_working_hours: boolean;
-  /** Who or what would be tolerated, what would still alert, and what the level counts ("exports", "events"...). */
+  /** What would be tolerated and what would still alert, as sentences: "up to 6 searches a day by u0018, against HR Portal". */
   tolerated: string;
   still_alerts: string;
+  /** What the level counts ("searches", "events", "seconds"). */
   unit: string;
   /** daily: most per day; delay: longest a feed may be late (seconds); floor: least a feed may send. */
   level_kind: 'daily' | 'delay' | 'floor';
@@ -172,11 +178,28 @@ export interface NewNormalOptions {
   working_hours: { weekdays: number[]; hours: number[] };
   margin: number;
   engine: string;
+  /** What the activity was by, from and against: each can be ticked into (or out of) the scope. */
+  dimensions: NewNormalDimension[];
+}
+
+export interface NewNormalDimension { column: string; name: string; value: string; share: number; values: number }
+
+/** A scope worked out afresh for the dimensions the analyst has ticked. */
+export interface NewNormalEvaluation extends NewNormalCandidate {
+  chosen: { window: string; level: number; weekdays: number[] | null; hours: number[] | null };
+  preview: NewNormalOptions['preview'];
+  covers_incident: boolean;
+}
+
+/** What a decision other than the new normal would record, in the same words. */
+export interface OutcomeExplained {
+  tolerated: string; still_alerts: string;
+  rule: { ceiling?: number; weekdays?: number[]; hours?: number[] };
 }
 
 export interface NewNormalValue {
   scope: { column: string; value: string }[]; level: number; weekdays: number[] | null; hours: number[] | null;
-  level_kind: 'daily' | 'delay' | 'floor';
+  level_kind: 'daily' | 'delay' | 'floor'; per: 'day' | 'hour';
 }
 
 export interface ClosedIncident {

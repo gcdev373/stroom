@@ -1,5 +1,5 @@
 // Thin client for the backend API. The analyst's name is sent with every request (prototype identity).
-import type { AssessmentStatus, Finding, HealthPeriod, ClosedIncident, EntityHit, StageView, EntityPage, Graph, Incident, IncidentView, NewNormalOptions, NewSystem, Ontology, Overview, PivotSpec, Rule, RuleDetail, RuleDraft, SessionView, StepEntry } from './types';
+import type { AssessmentStatus, Finding, HealthPeriod, ClosedIncident, EntityHit, StageView, EntityPage, Graph, Incident, IncidentView, NewNormalEvaluation, NewNormalOptions, NewSystem, OutcomeExplained, Ontology, Overview, PivotSpec, Rule, RuleDetail, RuleDraft, SessionView, StepEntry } from './types';
 
 const USER_KEY = 'statpivot.user';
 
@@ -67,6 +67,13 @@ export const api = {
   /** ``quick`` returns the options at once with a rule-based recommendation; without it the engine is asked too. */
   newNormal: (sessionId: string, quick = false) =>
     call<NewNormalOptions>('GET', `/api/sessions/${encodeURIComponent(sessionId)}/new-normal${quick ? '?quick=true' : ''}`),
+  /** Any combination of the ticked dimensions, worked out afresh (``custom`` carries the analyst's own level and hours). */
+  newNormalEvaluate: (sessionId: string, scope: { column: string; value: string }[], window: string | null,
+    custom: { level: number; weekdays: number[] | null; hours: number[] | null } | null) =>
+    call<NewNormalEvaluation>('POST', `/api/sessions/${encodeURIComponent(sessionId)}/new-normal/evaluate`,
+      { scope, window, custom }),
+  explainOutcome: (sessionId: string, decision: string, rule: Record<string, unknown>) =>
+    call<OutcomeExplained>('POST', `/api/sessions/${encodeURIComponent(sessionId)}/outcome/explain`, { decision, rule }),
   newNormalPreview: (sessionId: string, scope: { column: string; value: string }[], weekdays: number[] | null,
     hours: number[] | null, level: number) =>
     call<NonNullable<NewNormalOptions['preview']>>('POST', `/api/sessions/${encodeURIComponent(sessionId)}/new-normal/preview`,

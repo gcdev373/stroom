@@ -276,9 +276,16 @@ class MockEngine:
                     self._mark(hyps, "h2", "ruled_out", step_id)
         assessment["hypotheses"] = list(hyps.values())
         assessment["steps"] = [step for step in assessment["steps"] if step["spec"]["title"] not in done]
+        assessment["answer"] = None
         if question:
-            assessment["caveats"].append("Mock AI mode: free-text questions are not interpreted. Configure an LLM "
-                                         "endpoint for this.")
+            supported = [h["statement"] for h in assessment["hypotheses"] if h["status"] == "supported"]
+            ruled_out = [h["statement"] for h in assessment["hypotheses"] if h["status"] == "ruled_out"]
+            assessment["answer"] = (
+                "No language model is configured, so I cannot interpret a free-text question. What the evidence so far "
+                f"shows: {assessment['headline']}. "
+                + (f"Supported: {'; '.join(supported)}. " if supported else "No explanation is supported yet. ")
+                + (f"Ruled out: {'; '.join(ruled_out)}. " if ruled_out else "")
+                + "Use 'Your own step' to look at anything specific.")
         return assessment
 
     def draft_rule(self, context: dict[str, Any], trail: list[dict[str, Any]], decision: str | None) -> dict[str, Any]:

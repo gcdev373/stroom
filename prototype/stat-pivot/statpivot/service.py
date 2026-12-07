@@ -7,6 +7,7 @@ evidence record, persisted in the state store so it survives restarts and can be
 from __future__ import annotations
 
 import json
+import math
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -127,6 +128,10 @@ class TriageService:
             "engine": self.engine.name,
             "assessment": assessments[-1]["assessment"] if assessments else None,
             "trail": session.trail,
+            # What the analyst has asked and what the assistant answered, oldest first.
+            "conversation": [{"question": e["question"], "answer": e["assessment"].get("answer"), "at": e["at"],
+                              "error": bool(e["assessment"].get("error"))}
+                             for e in session.trail if e["type"] == "assessment" and e.get("question")],
             "decision_options": DECISIONS,
         }
 
@@ -158,7 +163,8 @@ class TriageService:
         context = self.context_for(session.finding)
         trail = [_compact(entry) for entry in session.trail]
         assessment = self._safe_engine(lambda: self.engine.update(context, trail, question, session.tools))
-        self._append(session, {"type": "assessment", "assessment": assessment, "engine": self.engine.name})
+        self._append(session, {"type": "assessment", "assessment": assessment, "engine": self.engine.name,
+                               "question": question[:1000] if question else None})
         self._prefetch(session, assessment)
         return self.view(session_id)
 
@@ -193,13 +199,15 @@ class TriageService:
         The candidates are computed from the events; the engine only chooses among them (and can ask the analyst a
         question). Nothing is saved here.
         """
-        from statpivot.newnormal import candidates, preview
+        from statpivot.feednormal import dimensions as feed_dimensions, is_feed_finding
+        from statpivot.newnormal import activity, candidates, dimensions, preview
         from statpivot.scopeadvice import rule_based_advice
 
         session = self.session_or_404(session_id)
         finding = session.finding
         with self.store.cursor() as con:
             options = candidates(con, finding, self.entity_map.working_hours)
+            dims = feed_dimensions(con, finding) if is_feed_finding(finding) else dimensions(activity(con, finding))
             context = {"finding": {k: finding[k] for k in ("kind", "entity_dim", "entity", "action", "measure",
                                                              "bucket", "value", "expected")},
                        "working_hours": self.entity_map.working_hours}
@@ -211,7 +219,7 @@ class TriageService:
             check = (preview(con, chosen["scope"], window["weekdays"], window["hours"], window["level"],
                              datetime.fromisoformat(finding["bucket"]), finding) if chosen else None)
         return {"candidates": options, "advice": advice, "preview": check, "engine": self.engine.name,
-                "working_hours": self.entity_map.working_hours, "margin": 0.2}
+                "dimensions": dims, "working_hours": self.entity_map.working_hours, "margin": 0.2}
 
     def new_normal_preview(self, session_id: str, scope: list[dict[str, str]], weekdays: list[int] | None,
                            hours: list[int] | None, level: float) -> dict[str, Any]:
@@ -227,6 +235,34 @@ class TriageService:
         with self.store.cursor() as con:
             return preview(con, items, weekdays, hours, level, datetime.fromisoformat(session.finding["bucket"]),
                            session.finding)
+
+    def evaluate_new_normal(self, session_id: str, scope: list[dict[str, str]], window: str | None,
+                            custom: dict[str, Any] | None) -> dict[str, Any]:
+        """Any combination of the activity's dimensions the analyst has ticked: what it would tolerate, what would
+        still alert, its default level and windows, and a preview. ``custom`` carries their own level, days and hours."""
+        from statpivot.newnormal import evaluate
+        from statpivot.scopes import ScopeError, clean_scope
+
+        session = self.session_or_404(session_id)
+        try:
+            items = clean_scope(scope)
+        except ScopeError as exc:
+            raise StateError(str(exc)) from exc
+        with self.store.cursor() as con:
+            return evaluate(con, session.finding, self.entity_map.working_hours, items, window, custom)
+
+    def explain_outcome(self, session_id: str, decision: str, rule: dict[str, Any]) -> dict[str, Any]:
+        """What a decision other than the new normal would record, in the same words, with the defaults it starts from
+        (a ceiling 40% above what was seen, and working hours for something people do)."""
+        from statpivot.words import explain_outcome
+
+        finding = self.session_or_404(session_id).finding
+        rule = dict(rule or {})
+        if decision == "benign_expected":
+            if rule.get("ceiling") in (None, "") and finding.get("value"):
+                rule["ceiling"] = float(math.ceil(float(finding["value"]) * 1.4))
+            self._default_working_hours(finding, {"decision": decision, "rule": rule})      # a no-op if already chosen
+        return {**explain_outcome(finding, decision, rule), "rule": rule}
 
     def _safe_advice(self, context: dict[str, Any], options: list[dict[str, Any]]) -> dict[str, Any]:
         """The engine's advice, or the rule-based advice if the model is unavailable: the form must always work."""
@@ -308,7 +344,7 @@ class TriageService:
         except Exception as exc:  # noqa: BLE001 - the UI must keep working if the model is unavailable
             from statpivot.llm import redact
 
-            return {"headline": "The AI assistant is unavailable",
+            return {"headline": "The AI assistant is unavailable", "answer": None,
                     "what_happened": redact(f"{type(exc).__name__}: {exc}", self.config.llm),
                     "significance": "low", "hypotheses": [], "steps": [], "error": True,
                     "caveats": ["You can still run your own steps and record a decision."]}

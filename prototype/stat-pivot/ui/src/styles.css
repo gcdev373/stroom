@@ -129,3 +129,14 @@ nav.top .muted { color: #9aa6b4; }
 .rules-hover li { margin-bottom: 0.45rem; }
 .rules-hover .why { display: block; font-size: 0.85rem; }
 .rule-page .panel { margin-bottom: 0.8rem; }
+
+.conversation { list-style: none; margin: 0.6rem 0 0; padding: 0; }
+.conversation li { margin-bottom: 0.6rem; padding: 0.4rem 0.7rem; border-left: 3px solid var(--accent); background: #f6f9fd; }
+.conversation li.pending { border-left-color: var(--line); }
+.conversation p { margin: 0.15rem 0; }
+.conversation .a { white-space: pre-wrap; }
+.new-normal .dimensions, .outcomes { margin-top: 0.6rem; }
+.new-normal .dimension { display: flex; gap: 0.5rem; align-items: baseline; margin: 0.2rem 0; }
+.new-normal .recording { margin-top: 0.6rem; padding: 0.5rem 0.7rem; border: 1px solid var(--accent); border-radius: 5px; background: #f6f9fd; }
+.new-normal .warn { color: #8a5a00; }
+.outcomes .candidates label.chosen .tolerates { background: #e3eefb; }

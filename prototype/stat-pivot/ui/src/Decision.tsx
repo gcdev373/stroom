@@ -4,7 +4,8 @@ import { useRef, useState } from 'react';
 import { api } from './api';
 import { measureLabel, num } from './format';
 import { NewNormalForm } from './NewNormalForm';
-import type { Finding, NewNormalValue, RuleDraft } from './types';
+import { Outcomes } from './Outcomes';
+import type { Finding, NewNormalValue, OutcomeExplained, RuleDraft } from './types';
 
 const NEEDS_RULE = new Set(['benign_expected']);
 const MIN_RATIONALE = 10;      // characters; the server insists on the same
@@ -49,6 +50,15 @@ export function DecisionPanel({ sessionId, finding, options, onDecided }: {
     }
   };
 
+  const chooseOutcome = (key: string, rule: OutcomeExplained['rule']) => {
+    setDecision(key);
+    if (key === 'benign_expected') {
+      setCeiling(rule.ceiling !== undefined ? String(rule.ceiling) : '');
+      setWeekdays(rule.weekdays ?? []);
+      setHours(rule.hours && rule.hours.length === 2 ? rule.hours : null);
+    }
+  };
+
   const save = async () => {
     if (inFlight.current || recorded) return;
     inFlight.current = true;
@@ -80,15 +90,9 @@ export function DecisionPanel({ sessionId, finding, options, onDecided }: {
   return (
     <section className="panel decision">
       <h3>Decision</h3>
-      <div className="form-row">
-        <label>Outcome
-          <select value={decision} onChange={(e) => setDecision(e.target.value)}>
-            <option value="">Choose…</option>
-            {Object.entries(options).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-          </select>
-        </label>
-        <button className="secondary" onClick={askDraft} disabled={busy}>Draft with AI</button>
-      </div>
+      <p className="muted small">Choose what to record. Each option says what it would tolerate and what would still alert;
+        nothing is saved until you give your reason and press the button.
+        {' '}<button className="secondary" onClick={askDraft} disabled={busy}>Suggest settings with AI</button></p>
       {NEEDS_RULE.has(decision) && (
         <fieldset className="rule">
           <legend>Known-behaviour rule for {finding.entity}</legend>
@@ -106,11 +110,10 @@ export function DecisionPanel({ sessionId, finding, options, onDecided }: {
           </div>
         </fieldset>
       )}
-      {/* The options for "the new normal" are shown straight away (no need to draft first); choosing one selects that outcome. */}
-      {(decision === '' || decision === 'benign_new_normal') && (
-        <NewNormalForm sessionId={sessionId} active={decision === 'benign_new_normal'}
-          onActivate={() => setDecision('benign_new_normal')} onChange={setNormal} />
-      )}
+      <NewNormalForm sessionId={sessionId} active={decision === 'benign_new_normal'}
+        onActivate={() => setDecision('benign_new_normal')} onChange={setNormal} />
+      <Outcomes sessionId={sessionId} options={options} decision={decision} disabled={recorded}
+        settings={{ ceiling, weekdays, hours, feed }} onChoose={chooseOutcome} />
       {decision === 'data_quality' && (
         <label>Feed<input value={feed} onChange={(e) => setFeed(e.target.value)} /></label>
       )}
@@ -119,7 +122,8 @@ export function DecisionPanel({ sessionId, finding, options, onDecided }: {
           <input type="number" min={1} max={365} value={expiresDays} onChange={(e) => setExpiresDays(Number(e.target.value))} />
         </label>
       )}
-      <label className="block">Why is this fine? (required, in your own words)
+      <label className="block">{decision === 'escalate' || decision === 'data_quality' || decision === 'unsure'
+        ? 'Why are you recording this? (required, in your own words)' : 'Why is this fine? (required, in your own words)'}
         <textarea value={rationale} maxLength={2000} onChange={(e) => setRationale(e.target.value)}
           placeholder="What you know that the data cannot show: for example, this feed always arrives late on Mondays because the supplying team has a meeting." />
       </label>

@@ -145,7 +145,7 @@ def test_a_rule_has_a_page_with_its_reason_and_the_graph_lists_it_with_a_link(cl
     page = client.get(f"/api/rules/{rule_id}").json()
     assert page["decision"]["rationale"] == "Finance close, every month-end"
     assert page["incident_id"] == incident["incident_id"]
-    assert page["summary"].startswith("New normal for") and page["history"][0]["rule_id"] == rule_id
+    assert page["summary"].startswith("New normal:") and page["history"][0]["rule_id"] == rule_id
     listed = client.get("/api/entities/user/u0712").json()["rules"][0]
     assert listed["rule_id"] == rule_id and listed["reason"] == "Finance close, every month-end" and listed["summary"]
     assert client.get("/api/rules/r-nothing").status_code == 404
