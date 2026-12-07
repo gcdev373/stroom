@@ -29,7 +29,7 @@ Nothing here is wired into the Gradle build.
 cd prototype/stat-pivot
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m statpivot build          # entity map + 6 weeks of synthetic events + trawl (~10 s)
-.venv/bin/python -m pytest -q                # 175 tests, ~8 min
+.venv/bin/python -m pytest -q                # 193 tests, ~8 min
 
 (cd ui && npm ci && npm run build)            # builds ui/dist, served by the backend
 .venv/bin/python -m statpivot serve           # http://127.0.0.1:8765 (loopback only by default)
@@ -245,16 +245,34 @@ open is said to be open: "up to 6 searches a day **by** u0018, **from any machin
 Wednesdays, 07:00-15:59; still alerts: anything more than that, and the same activity by anyone else or against any
 other application". The same grammar describes stored rules (the Rules page, the Closed view, the graph's hover).
 
-**Choose the dimensions yourself.** Choosing an option ticks the dimensions it is about (the user, their machine, the
-department, the server, the application). Tick or untick any of them (`POST .../new-normal/evaluate`) and the sentence,
-the default level and windows, and the four-week preview are worked out afresh for that combination; typing your own
-level, days or hours keeps them. A scope can now name any combination of dimensions (it used to be at most two). Nothing
-is recorded until the analyst gives their reason and presses the button.
+**One set of tick boxes, one list of outcomes.** The decision panel has a single group of tick boxes (the user, their
+machine, the department, the server, the application; for a feed, the feed and the endpoint the lateness is confined
+to) and a single list of six outcomes, one radio each: *the new normal*, *expected behaviour*, *a one-off*, *data
+quality*, *escalate* and *not sure*. The assistant's recommended combination is ticked to start with and the "Shortcuts"
+under the boxes tick the other sensible ones. Whatever is ticked drives the wording of **all three benign outcomes**
+(`POST .../new-normal/evaluate` returns an `outcomes` entry for each, in the one grammar), and the level, days, hours
+and four-week preview follow it too; typing your own level, days or hours keeps them. Untick the application and the
+sentences say "against any application". A scope can name any combination of dimensions.
 
-**The other outcomes are explained the same way.** Expected behaviour, one-off, data quality, escalate and not-sure each
-show what they would tolerate and what would still alert from the start (`POST .../outcome/explain`, which also supplies
-the defaults: a ceiling 40% above what was seen, and working hours for something people do), and the chosen one updates
-as its settings change. The old "Outcome" drop-down is gone.
+* **The new normal** and **expected behaviour** are both a scoped, capped, expiring rule (`new_normal`); expected
+  behaviour is marked `basis: "expected"` so the Rules page says which it is. The old entity-only known-behaviour rule is
+  still understood (and still used if no boxes are ticked through the API) but the panel no longer creates it.
+* **A one-off** is a `baseline_exclusion` for the day. Baselines are kept for users, applications, servers and feeds, so
+  it is filed under the first of those ticked and leaves the day out of each of them; a machine or a department alone
+  has no baseline and is refused with the reason.
+* **Activity that stopped** (nothing behind the finding) cannot be a new normal or expected behaviour, since there is
+  nothing to tolerate; it can still be a one-off, and it still offers its own entity to tick.
+* **Escalate** puts a watch note on **every ticked entity** (tick the user and the application and both get one),
+  each with the analyst's reason and a link to the incident; with nothing ticked it watches the finding's own entity.
+  A note shows on the entity's page and in the graph (an amber dashed ring, listed in the hover and the side panel) and
+  is given to the assistant as context. It does **not** raise concern or alert by itself, and the sentence says so.
+* **Data quality** is recorded against the ticked feed (or, with none ticked, the one named in the text box, which
+  starts as the finding's own feed); it needs a feed one way or the other.
+* **Not sure** records nothing and keeps the incident open. None of the three needs a scope.
+
+**The button says what it is waiting for.** "Record decision" is never silently disabled: beside it is the one thing
+missing (choose what to record, tick at least one thing, name the feed, say why in your own words with a count of the
+characters still needed). Nothing is recorded until all of it is satisfied; the server insists on the same.
 
 **A late or quiet feed is the feed's baseline** (`statpivot/feednormal.py`). For a finding about a feed's receipt delay
 or volume the candidates are the feed itself or, when the late events come from one server or machine while the feed

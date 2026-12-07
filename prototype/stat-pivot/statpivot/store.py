@@ -55,6 +55,7 @@ class Store:
         # holding when its finding exceeds the declared level, so a bigger event still shows.
         self.closed_provider: Callable[[], set[str]] = lambda: set()
         self.rules_provider: Callable[[], dict[str, int]] = lambda: {}
+        self.notes_provider: Callable[[], dict[str, list[dict[str, Any]]]] = lambda: {}
         self.reload()
 
     def reload(self) -> None:
@@ -205,7 +206,7 @@ class Store:
         for incident in self.list_incidents(limit=500):
             for nid in g.incident_centres(incident):
                 open_by[nid] = open_by.get(nid, 0) + 1
-        g.badges(result["nodes"], open_by, self.rules_provider())
+        g.badges(result["nodes"], open_by, self.rules_provider(), {n: len(v) for n, v in self.notes_provider().items()})
         return result
 
     def entities(self, query: str, kind: str | None, limit: int = 20) -> list[dict[str, Any]]:

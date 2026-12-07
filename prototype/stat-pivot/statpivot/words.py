@@ -84,7 +84,7 @@ def explain_rule(kind: str, body: dict[str, Any]) -> str:
         feed = body.get("level_kind", "daily")
         said = explain(body["scope"], (), things(body.get("action"), body.get("measure") or "count"),
                        float(body["level"]), feed, body.get("per") or "day", body.get("weekdays"), body.get("hours"))
-        return f"New normal: {said['tolerated']}"
+        return f"{'Expected behaviour' if body.get('basis') == 'expected' else 'New normal'}: {said['tolerated']}"
     if kind == "known_behaviour":
         column = ENTITY_COLUMN.get(str(body.get("entity_dim")))
         where = DIMENSION_WORDS[column]["is"].format(v=body.get("entity")) if column else str(body.get("entity"))
@@ -94,6 +94,12 @@ def explain_rule(kind: str, body: dict[str, Any]) -> str:
             cap = f"up to {number(float(body['ceiling']))} {things(body.get('action'), body.get('measure') or 'count')}{rate} "
         return f"Known behaviour: {cap}{where}, {when}"
     if kind == "baseline_exclusion":
+        if body.get("scope"):
+            from statpivot.scopes import baseline_items
+
+            names = " and ".join(f"{DIMENSION_WORDS[i['column']]['name']} {i['value']}"
+                                 for i in baseline_items(body["scope"]))
+            return f"One-off left out of the baseline of {names}: {str(body.get('start', ''))[:10]}"
         return (f"Left out of the baseline: {body.get('entity_dim', '')} {body.get('entity', '')}, "
                 f"{str(body.get('start', ''))[:16]} to {str(body.get('end', ''))[:16]}")
     if kind == "system_live":
@@ -128,11 +134,76 @@ def explain_outcome(finding: dict[str, Any], decision: str, rule: dict[str, Any]
                 "still_alerts": f"the same again, and everything else {where}"}
     if decision == "data_quality":
         feed = rule.get("feed") or (entity if finding.get("entity_dim") == "feed" else None)
-        named = f"the feed {feed}" if feed else "the feed you name"
-        return {"tolerated": f"nothing is tolerated: the problem is recorded against {named}, and findings "
-                             "that depend on it are marked 'cannot see' instead of being read as quiet",
-                "still_alerts": "the same behaviour once the feed is healthy again"}
+        return data_quality_said(feed)
     if decision == "escalate":
-        return {"tolerated": "nothing is tolerated",
-                "still_alerts": f"everything {where}, which is also put on the watch list"}
+        return escalate_said([{"column": column, "value": entity}] if column else [])
     return {"tolerated": "nothing is recorded", "still_alerts": "the incident stays open"}
+
+
+NO_ACTIVITY = ("There was no activity behind this finding (it is about something that stopped), so there is nothing "
+               "to tolerate.")
+NO_BASELINE = ("Tick a user, application, server or feed: baselines are kept for those, not for a machine or a "
+               "department.")
+
+
+def benign_outcomes(finding: dict[str, Any], items: list[dict[str, str]], offered: Iterable[str], said: dict[str, str],
+                    unit: str, has_activity: bool) -> dict[str, dict[str, Any]]:
+    """The three benign outcomes for the dimensions ticked: the new normal and expected behaviour say what they
+    tolerate (``said``); a one-off says which baselines it leaves the day out of. ``problem`` is why one cannot be
+    recorded (None when it can)."""
+    from statpivot.scopes import baseline_items
+
+    problem = None if has_activity else NO_ACTIVITY
+    out: dict[str, dict[str, Any]] = {
+        "benign_new_normal": {**said, "problem": problem},
+        "benign_expected": {**said, "problem": problem}}
+    keep = baseline_items(items)
+    inside, _ = where_words(items, offered)
+    day = str(finding.get("bucket"))[:10]
+    names = " and ".join(f"{DIMENSION_WORDS[i['column']]['name']} {i['value']}" for i in keep)
+    out["benign_one_off"] = {
+        "tolerated": (f"nothing from now on: {unit} {', '.join(inside)} on {day} are left out of what 'normal' is "
+                      f"learned from for {names}, so this one day does not distort their baselines") if keep else
+        "nothing: no baseline to leave it out of",
+        "still_alerts": "the same activity on any other day",
+        "problem": None if keep else NO_BASELINE}
+    return out
+
+
+def names_of(items: list[dict[str, str]]) -> str:
+    """'user u0018, application HR Portal and machine 10.1.2.3'."""
+    parts = [f"{DIMENSION_WORDS[i['column']]['name']} {i['value']}" for i in items]
+    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
+def escalate_said(items: list[dict[str, str]]) -> dict[str, str]:
+    """A watch note on each ticked entity. It is a note: it shows on the entity's page and in the graph and is given to
+    the assistant as context; it does not raise concern or alert by itself."""
+    if not items:
+        return {"tolerated": "nothing is tolerated", "still_alerts": "everything, as before",
+                "problem": "Tick the entities you want a watch note on."}
+    each = "each of these gets" if len(items) > 1 else "this gets"
+    return {"tolerated": "nothing is tolerated",
+            "still_alerts": (f"everything, as before. A watch note with your reason is put on {names_of(items)} ({each} "
+                             "its own): it shows on the page and in the graph, and the assistant reads it as context, "
+                             "but it does not raise an alert by itself")}
+
+
+def data_quality_said(feed: str | None) -> dict[str, str]:
+    named = f"the feed {feed}" if feed else "the feed ticked or named"
+    return {"tolerated": (f"nothing is tolerated: the problem is recorded against {named}, and findings that depend on "
+                          "it are marked 'cannot see' instead of being read as quiet"),
+            "still_alerts": "the same behaviour once the feed is healthy again",
+            "problem": None if feed else "Tick the feed, or name it, so the problem is recorded against it."}
+
+
+def outcomes_for(finding: dict[str, Any], items: list[dict[str, str]], offered: Iterable[str], said: dict[str, str],
+                 unit: str, has_activity: bool) -> dict[str, dict[str, Any]]:
+    """What each outcome would record for the ticked dimensions: the benign three, the watch notes and the feed."""
+    out = benign_outcomes(finding, items, offered, said, unit, has_activity)
+    out["escalate"] = {**escalate_said(items)}
+    feed = next((i["value"] for i in items if i["column"] == "feed"), None) or (
+        str(finding["entity"]) if finding.get("entity_dim") == "feed" else None)
+    out["data_quality"] = data_quality_said(feed)
+    out["unsure"] = {"tolerated": "nothing is recorded", "still_alerts": "the incident stays open", "problem": None}
+    return out

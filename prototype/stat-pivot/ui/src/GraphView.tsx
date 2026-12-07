@@ -34,7 +34,7 @@ export function GraphView({ graph, selected, onSelect, onOpen, compact = false }
   const closeSoon = () => { keepOpen(); closing.current = window.setTimeout(() => setHover(null), 250); };
   const hoverNode = (n: GraphNode, box: DOMRect) => {
     keepOpen();
-    if (!(n.rules > 0) || !wrap.current) { setHover(null); return; }
+    if (!(n.rules > 0 || n.notes > 0) || !wrap.current) { setHover(null); return; }
     const outer = wrap.current.getBoundingClientRect();
     setHover({ id: n.id, kind: n.kind, name: n.name, x: Math.min(box.right - outer.left + 6, Math.max(outer.width - 330, 0)),
                y: Math.max(box.top - outer.top - 4, 0) });
@@ -146,13 +146,14 @@ function NodeShape({ node: n, at, selected, context, compact, onDown, onSelect, 
       onKeyDown={(e) => { if (e.key === 'Enter') onOpen(n); if (e.key === ' ') { e.preventDefault(); onSelect(n); } }}>
       {n.open_incidents > 0 && <circle r={r + 5} fill="none" stroke="#d9534f" strokeWidth={2.5} />}
       {n.rules > 0 && <circle r={r + 2.5} fill="none" stroke="#3a9a5a" strokeWidth={2} strokeDasharray="3 2" />}
+      {n.notes > 0 && <circle r={r + 11} fill="none" stroke="#c98a00" strokeWidth={1.5} strokeDasharray="6 2" />}
       {n.expanded && <circle r={r + 8} fill="none" stroke="#8aa6c4" strokeWidth={1} strokeDasharray="1 3" />}
       {n.kind === 'group'
         ? <rect x={-r} y={-r} width={r * 2} height={r * 2} rx={5} fill={COLOUR.group} stroke={selected ? '#111' : 'none'} strokeWidth={2} />
         : <circle r={r} fill={COLOUR[n.kind] ?? '#888'} stroke={selected ? '#111' : n.hub ? '#fff' : 'none'} strokeWidth={selected ? 2.5 : 1} opacity={n.hub ? 0.8 : 1} />}
       {(!compact || !context || selected) && <text y={r + 12} textAnchor="middle" className="glabel">{label(n.name)}</text>}
       {/* Nodes with rules get the list above instead of a plain tooltip. */}
-      {!(n.rules > 0) && <title>{`${KIND_NAME[n.kind] ?? n.kind} ${n.name}${n.hub ? ' (hub: shown, not expanded)' : ''}${context ? ' · context, not part of the incident' : ''}`}</title>}
+      {!(n.rules > 0 || n.notes > 0) && <title>{`${KIND_NAME[n.kind] ?? n.kind} ${n.name}${n.hub ? ' (hub: shown, not expanded)' : ''}${context ? ' · context, not part of the incident' : ''}`}</title>}
     </g>
   );
 }

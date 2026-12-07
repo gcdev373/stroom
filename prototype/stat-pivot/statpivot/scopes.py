@@ -80,6 +80,16 @@ class ScopeError(ValueError):
     """The scope is not one the model can express."""
 
 
+# Baselines are kept for these (the entity map's stat entities); a machine or a department has none to leave anything out of.
+BASELINED_COLUMNS = ("user_id", "system", "device", "feed")
+
+
+def baseline_items(items: list[dict[str, str]]) -> list[dict[str, str]]:
+    """The parts of a scope that have a baseline, in the order a one-off is filed under (the person first)."""
+    return sorted((i for i in items if i["column"] in BASELINED_COLUMNS),
+                  key=lambda i: BASELINED_COLUMNS.index(i["column"]))
+
+
 def clean_scope(items: Any) -> list[dict[str, str]]:
     """Validate a scope: one or two distinct, known columns with non-empty values."""
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_SCOPE_ITEMS:

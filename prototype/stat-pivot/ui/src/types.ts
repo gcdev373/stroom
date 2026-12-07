@@ -186,6 +186,8 @@ export interface NewNormalDimension { column: string; name: string; value: strin
 
 /** A scope worked out afresh for the dimensions the analyst has ticked. */
 export interface NewNormalEvaluation extends NewNormalCandidate {
+  /** What each benign outcome would record for the ticked dimensions; ``problem`` says why one cannot be recorded. */
+  outcomes: Record<string, { tolerated: string; still_alerts: string; problem: string | null }>;
   chosen: { window: string; level: number; weekdays: number[] | null; hours: number[] | null };
   preview: NewNormalOptions['preview'];
   covers_incident: boolean;
@@ -234,6 +236,8 @@ export interface GraphNode {
   open_incidents: number;
   /** Active rules (known behaviours, new normals, live declarations) that are about this node. */
   rules: number;
+  /** Notes an analyst left on it: being watched, or a source-quality problem. */
+  notes: number;
   /** Its neighbours have been added to the picture by a click. */
   expanded?: boolean;
 }
@@ -263,8 +267,13 @@ export interface RuleDetail extends Rule {
   decision: { decision_id: string; decision: string; rationale: string; user: string; created: string } | null;
 }
 
+export interface EntityNote {
+  annotation_id: string; label: string; note: string | null; user: string; created: string; incident_id: string | null;
+}
+
 export interface EntityPage {
   rules?: EntityRule[];
+  notes?: EntityNote[];
   kind: string; id: string; events: number; degree: number; first_seen: string | null; last_seen: string | null;
   relationships: { rel: string; other_kind: string; total: number;
     items: { other: string; events: number; active_days: number; first_seen: string; last_seen: string; recent: boolean }[] }[];

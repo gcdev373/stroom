@@ -256,6 +256,9 @@ def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = N
         found["rules"] = [{k: r[k] for k in ("rule_id", "kind", "body", "user", "reason", "summary", "created",
                                              "incident_id")}
                           for r in map(rule_view, service.state.list_rules()) if node in r["nodes"]]
+        found["notes"] = [{**n, "incident_id": service.store.incident_id_for_finding(n["finding_id"])
+                           if n.get("finding_id") else None}
+                          for n in service.state.notes_by_node().get(node, [])]
         return found
 
     @app.get("/api/closed")

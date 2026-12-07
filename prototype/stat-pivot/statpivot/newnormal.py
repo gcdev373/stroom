@@ -245,6 +245,11 @@ def evaluate(con: duckdb.DuckDBPyConnection, finding: dict[str, Any], working: d
     if custom:
         level, days, hours = float(custom["level"]), custom.get("weekdays"), custom.get("hours")
     cand.update(explain(items, offered, cand["unit"], level, "daily", "day", days, hours))
+    from statpivot.words import outcomes_for
+
+    cand.update({"outcomes": outcomes_for(finding, items, offered, {"tolerated": cand["tolerated"],
+                                                                        "still_alerts": cand["still_alerts"]},
+                                             cand["unit"], bool(rows))})
     cand.update({"window": name, "level": level, "covers_incident": share >= CLOSE_SHARE,
                  "chosen": {"window": name, "level": level, "weekdays": days, "hours": hours},
                  "preview": preview(con, items, days, hours, level, datetime.fromisoformat(str(finding["bucket"])))})

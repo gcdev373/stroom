@@ -50,6 +50,16 @@ export function GraphSide({ node, onCentre, onExpand }: {
               ))}</ul>
             </details>
           )}
+          {(page?.notes?.length ?? 0) > 0 && (
+            <details open>
+              <summary><span className="badge late">{page?.notes?.length} note{page?.notes?.length === 1 ? '' : 's'}</span></summary>
+              <ul className="small">{page?.notes?.map((n) => (
+                <li key={n.annotation_id}><strong>{n.label === 'watch' ? 'Being watched' : 'Source-quality problem'}</strong>
+                  <br /><span className="muted">{n.note ?? 'No reason recorded.'}</span>
+                  {n.incident_id && <> · <a href={`#/incident/${n.incident_id}`}>incident</a></>}</li>
+              ))}</ul>
+            </details>
+          )}
           {node.rules > 0 && !page && <p><span className="badge source">{node.rules} rule{node.rules === 1 ? '' : 's'} recorded</span></p>}
           {error && <p className="error-text" role="alert">{error}</p>}
           {page?.incidents.map((i) => (

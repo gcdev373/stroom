@@ -140,3 +140,10 @@ nav.top .muted { color: #9aa6b4; }
 .new-normal .recording { margin-top: 0.6rem; padding: 0.5rem 0.7rem; border: 1px solid var(--accent); border-radius: 5px; background: #f6f9fd; }
 .new-normal .warn { color: #8a5a00; }
 .outcomes .candidates label.chosen .tolerates { background: #e3eefb; }
+
+.scope .presets .link { margin-right: 0.8rem; }
+.scope .presets .link.on { font-weight: 600; text-decoration: underline; }
+.outcomes .candidates label.blocked { opacity: 0.75; }
+.outcomes .warn { color: #8a5a00; }
+
+.rules-hover li.note { border-left: 3px solid #c98a00; padding-left: 0.4rem; margin-left: -0.5rem; }

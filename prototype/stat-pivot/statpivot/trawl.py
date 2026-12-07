@@ -704,9 +704,16 @@ class Trawler:
 
 def exclusions_from_rules(rules: list[dict[str, Any]]) -> list[Exclusion]:
     """Convert baseline-exclusion rule bodies (from the triage state store) into Exclusion objects."""
-    return [Exclusion(entity_dim=rule["entity_dim"], entity=rule["entity"],
-                      start=datetime.fromisoformat(rule["start"]), end=datetime.fromisoformat(rule["end"]),
-                      action=rule.get("action"), measure=rule.get("measure")) for rule in rules]
+    from statpivot.scopes import COLUMN_DIM, baseline_items
+
+    out = []
+    for rule in rules:
+        targets = ([(COLUMN_DIM[i["column"]], i["value"]) for i in baseline_items(rule["scope"])]
+                   if rule.get("scope") else [(rule["entity_dim"], rule["entity"])])
+        out += [Exclusion(entity_dim=dim, entity=entity, start=datetime.fromisoformat(rule["start"]),
+                          end=datetime.fromisoformat(rule["end"]), action=rule.get("action"),
+                          measure=rule.get("measure")) for dim, entity in targets]
+    return out
 
 
 def stable_id(*parts: str) -> str:

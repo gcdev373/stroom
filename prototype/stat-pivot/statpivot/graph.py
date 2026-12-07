@@ -351,11 +351,14 @@ def finish(con: duckdb.DuckDBPyConnection, nodes: dict[str, dict[str, Any]], edg
                      "one's strongest and newest connections." if left else None)}
 
 
-def badges(nodes: list[dict[str, Any]], open_by_entity: dict[str, int], rules: dict[str, int]) -> None:
-    """Mark nodes that have open incidents or recorded rules (known behaviours, new normals...) in place."""
+def badges(nodes: list[dict[str, Any]], open_by_entity: dict[str, int], rules: dict[str, int],
+           notes: dict[str, int] | None = None) -> None:
+    """Mark nodes that have open incidents, recorded rules (known behaviours, new normals...) or notes (an analyst is
+    watching it, or it has a source-quality note) in place."""
     for node in nodes:
         node["open_incidents"] = open_by_entity.get(node["id"], 0)
         node["rules"] = rules.get(node["id"], 0)
+        node["notes"] = (notes or {}).get(node["id"], 0)
 
 
 

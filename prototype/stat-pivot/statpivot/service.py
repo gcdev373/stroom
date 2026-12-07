@@ -52,6 +52,7 @@ class TriageService:
         self.state = state or StateStore(config.state_db)
         self.store.closed_provider = self.state.closed_finding_ids
         self.store.rules_provider = self.state.rules_by_node
+        self.store.notes_provider = self.state.notes_by_node
         if engine is not None:
             self.engine = engine
         elif config.llm.enabled:
@@ -208,6 +209,13 @@ class TriageService:
         with self.store.cursor() as con:
             options = candidates(con, finding, self.entity_map.working_hours)
             dims = feed_dimensions(con, finding) if is_feed_finding(finding) else dimensions(activity(con, finding))
+            if not dims:
+                from statpivot.scopes import DIMENSION_WORDS, ENTITY_COLUMN
+
+                column = ENTITY_COLUMN.get(finding["entity_dim"])
+                if column:
+                    dims = [{"column": column, "name": DIMENSION_WORDS[column]["name"], "value": finding["entity"],
+                             "share": 1.0, "values": 1}]
             context = {"finding": {k: finding[k] for k in ("kind", "entity_dim", "entity", "action", "measure",
                                                              "bucket", "value", "expected")},
                        "working_hours": self.entity_map.working_hours}

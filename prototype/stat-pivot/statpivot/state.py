@@ -16,9 +16,9 @@ from pathlib import Path
 from typing import Any
 
 DECISIONS = {
-    "benign_expected": "Benign: expected behaviour (a known-behaviour rule)",
+    "benign_new_normal": "Benign: the new normal (the level has permanently changed)",
+    "benign_expected": "Benign: expected behaviour (it regularly happens)",
     "benign_one_off": "Benign: a one-off (leave it out of the baseline)",
-    "benign_new_normal": "Benign: the new normal (declare what is now normal)",
     "data_quality": "Explained by data quality (mark it against the source)",
     "escalate": "Escalate: of interest (watch the entity)",
     "unsure": "Not sure (keep it open)",
@@ -112,11 +112,27 @@ class StateStore:
             return self._validate_system_live(body)
         if kind == "new_normal":
             return self._validate_new_normal(body, anchor)
+        scope = None
+        if kind == "baseline_exclusion" and body.get("scope"):
+            # A one-off for whichever ticked things have a baseline: filed under the first of them.
+            from statpivot.scopes import COLUMN_DIM, ScopeError, baseline_items, clean_scope
+
+            try:
+                scope = clean_scope(body["scope"])
+            except ScopeError as exc:
+                raise StateError(str(exc)) from exc
+            keep = baseline_items(scope)
+            if not keep:
+                raise StateError("Tick a user, application, server or feed: baselines are kept for those, "
+                                 "not for a machine or a department")
+            body = {**body, "entity_dim": COLUMN_DIM[keep[0]["column"]], "entity": keep[0]["value"]}
         for key in ("entity_dim", "entity"):
             if not str(body.get(key) or "").strip():
                 raise StateError(f"A rule needs a scope: '{key}' is required")
         clean = {key: body.get(key) for key in ("entity_dim", "entity", "action", "measure", "kind")
                  if body.get(key) not in (None, "", "*")}
+        if scope:
+            clean["scope"] = scope
         if kind == "known_behaviour":
             if body.get("ceiling") is None:
                 raise StateError("A known-behaviour rule needs a ceiling, so something much bigger still alerts")
@@ -172,6 +188,8 @@ class StateStore:
             raise StateError("The level must be positive")
         entity_dim, entity = primary_entity(scope)
         clean: dict[str, Any] = {"scope": scope, "entity_dim": entity_dim, "entity": entity, "level": level}
+        if body.get("basis") == "expected":
+            clean["basis"] = "expected"                    # recorded as expected behaviour rather than a changed level
         if body.get("level_kind") in LEVEL_KINDS and body["level_kind"] != "daily":
             clean["level_kind"] = body["level_kind"]       # a feed's delay or volume floor, not a per-day maximum
             if body.get("per") in ("hour", "day"):
@@ -330,12 +348,19 @@ class StateStore:
         scope = {"entity_dim": finding["entity_dim"], "entity": finding["entity"]}
         overrides = rule or {}
         artefact = None
-        if decision == "benign_expected":
+        if decision == "benign_expected" and overrides.get("scope"):
+            # Chosen with the tick boxes: the same scoped, capped rule as a new normal, recorded as expected behaviour.
+            artefact = self.add_rule("new_normal", {"action": None if finding["action"] == "*" else finding["action"],
+                                                    "measure": finding["measure"], "kind": finding["kind"],
+                                                    "basis": "expected", **overrides}, user, anchor,
+                                     finding["finding_id"], decision_id, rationale)
+        elif decision == "benign_expected":
             artefact = self.add_rule("known_behaviour", {**scope, **overrides}, user, anchor,
                                      finding["finding_id"], decision_id, rationale)
         elif decision == "benign_one_off":
             day = anchor.replace(hour=0, minute=0, second=0, microsecond=0)
-            default = {**scope, "start": day.isoformat(), "end": (day + timedelta(days=1)).isoformat()}
+            default = {**({} if overrides.get("scope") else scope), "start": day.isoformat(),
+                       "end": (day + timedelta(days=1)).isoformat()}
             artefact = self.add_rule("baseline_exclusion", {**default, **overrides}, user, anchor,
                                      finding["finding_id"], decision_id, rationale)
         elif decision == "benign_new_normal":
@@ -346,10 +371,11 @@ class StateStore:
                                                     **overrides}, user, anchor, finding["finding_id"],
                                      decision_id, rationale)
         elif decision == "escalate":
-            artefact = self.annotate(scope["entity_dim"], scope["entity"], "watch", rationale, user,
-                                     finding["finding_id"])
+            artefact = self._watch(finding, overrides.get("scope"), rationale, user)
         elif decision == "data_quality":
-            feed = overrides.get("feed") or (finding["entity"] if finding["entity_dim"] == "feed" else None)
+            # A feed ticked in the panel is the one; otherwise the one named, otherwise the finding's own feed.
+            ticked = next((i["value"] for i in overrides.get("scope") or [] if i.get("column") == "feed"), None)
+            feed = ticked or overrides.get("feed") or (finding["entity"] if finding["entity_dim"] == "feed" else None)
             if not feed:
                 raise StateError("Say which feed the data-quality problem was on ('feed')")
             artefact = self.annotate("feed", feed, "source_quality_issue", rationale, user, finding["finding_id"])
@@ -364,6 +390,38 @@ class StateStore:
                     (decision_id, finding["finding_id"], decision, rationale, user, _now(), session_id,
                      json.dumps(evidence, default=str), json.dumps(ai_draft) if ai_draft else None, artefact_id))
         return {"decision_id": decision_id, "decision": decision, "artefact": artefact}
+
+    def _watch(self, finding: dict[str, Any], scope: Any, rationale: str, user: str) -> dict[str, Any]:
+        """A watch note on every ticked entity (or, with nothing ticked, on the finding's own entity), each with the
+        analyst's reason and the finding it came from, so each shows it on its own page and in the graph."""
+        from statpivot.scopes import COLUMN_DIM, ScopeError, clean_scope
+
+        if scope:
+            try:
+                targets = [(COLUMN_DIM[i["column"]], i["value"]) for i in clean_scope(scope)]
+            except ScopeError as exc:
+                raise StateError(str(exc)) from exc
+        else:
+            targets = [(finding["entity_dim"], finding["entity"])]
+        made = [self.annotate(dim, entity, "watch", rationale, user, finding["finding_id"]) for dim, entity in targets]
+        return {**made[0], "annotation_ids": [m["annotation_id"] for m in made],
+                "entities": [{"entity_dim": m["entity_dim"], "entity": m["entity"]} for m in made],
+                "duplicate": all(m.get("duplicate") for m in made)}
+
+    def notes(self) -> list[dict[str, Any]]:
+        """Every annotation (watch notes, source-quality notes), newest first."""
+        return self._rows("SELECT * FROM annotations ORDER BY created DESC")
+
+    def notes_by_node(self) -> dict[str, list[dict[str, Any]]]:
+        """Annotations keyed by the graph node they are about (``kind:name``), so each entity can show its own."""
+        from statpivot.graph import finding_node
+
+        out: dict[str, list[dict[str, Any]]] = {}
+        for note in self.notes():
+            node = finding_node(note["entity_dim"], note["entity"])
+            if node:
+                out.setdefault(node, []).append(note)
+        return out
 
     def annotate(self, entity_dim: str, entity: str, label: str, note: str, user: str,
                  finding_id: str | None = None) -> dict[str, Any]:

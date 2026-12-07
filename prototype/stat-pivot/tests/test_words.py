@@ -61,7 +61,8 @@ def test_the_other_outcomes_say_what_they_tolerate_and_what_still_alerts():
     assert "left out of what 'normal' is learned from" in one_off["tolerated"] and "against HR Portal" in one_off["tolerated"]
     quality = explain_outcome({**finding, "entity_dim": "feed", "entity": "FEED-IDP"}, "data_quality", {})
     assert "FEED-IDP" in quality["tolerated"] and "cannot see" in quality["tolerated"]
-    assert "watch list" in explain_outcome(finding, "escalate", {})["still_alerts"]
+    watch = explain_outcome(finding, "escalate", {})["still_alerts"]
+    assert "watch note" in watch and "application HR Portal" in watch and "does not raise an alert by itself" in watch
 
 
 def test_a_department_is_who_so_it_is_not_also_by_anyone():
