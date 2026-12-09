@@ -50,10 +50,11 @@ def test_the_form_is_prefilled_with_advice_a_level_and_working_hours(client, ent
     assert chosen["kind"] == "pair" and advice["window"] == "working_hours"
     assert options["working_hours"] == entity_map.working_hours
     assert chosen["level"] >= 1 and options["margin"] == 0.2
-    # The preview looks back over four weeks at what the rule would have covered. Two earlier days (13 and 14 events)
-    # were above the default level of 11 (today's 9 plus 20%): the analyst is shown that, and can raise the level.
+    # The preview looks back over four weeks at what the rule would have covered, counting what the level counts: this
+    # finding is 9 Creates, so the level is Creates a day (11). The busiest earlier day had 3 Creates; the user's views and
+    # searches, which used to be mixed in (14 "events"), are not Creates and no longer inflate it.
     preview = options["preview"]
-    assert preview["busiest_day"] == 14 and preview["days_over_level"] == 2 and preview["active_days"] >= 10
+    assert preview["busiest_day"] == 3 and preview["days_over_level"] == 0 and preview["active_days"] >= 8
 
 
 @pytest.mark.slow

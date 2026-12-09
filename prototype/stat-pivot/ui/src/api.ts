@@ -62,6 +62,7 @@ export const api = {
     call<{ decision_id: string; artefact: Record<string, unknown> | null; closure?: { incident_id: string } | null }>('POST',
       `/api/sessions/${encodeURIComponent(sessionId)}/decision`, { decision, rationale, rule, ai_draft: aiDraft }),
   rules: (includeRevoked: boolean) => call<Rule[]>('GET', `/api/rules?include_revoked=${includeRevoked}`),
+  openSelection: (findingIds: string[]) => call<SessionView>('POST', '/api/selections', { finding_ids: findingIds }),
   groupFindings: (findingIds: string[], title: string | null) =>
     call<{ group_id: string; incident_id: string; changed: string[]; replaced_incidents: string[] }>('POST', '/api/groups',
       { finding_ids: findingIds, title }),

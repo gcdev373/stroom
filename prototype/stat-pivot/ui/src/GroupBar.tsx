@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { api } from './api';
 import { go } from './router';
 
-export function GroupBar({ picked, total, nameHint, moving, onSelectAll, onClear }: {
+export function GroupBar({ picked, total, nameHint, moving, onDeal, onSelectAll, onClear }: {
   picked: string[];
   /** Groups an analyst made earlier that some ticked findings are in: grouping again takes them out of those. */
   moving: { title: string; ticked: number; of: number }[];
@@ -15,6 +15,8 @@ export function GroupBar({ picked, total, nameHint, moving, onSelectAll, onClear
   nameHint: string;
   onSelectAll: () => void;
   onClear: () => void;
+  /** Deal with the ticked findings in one decision (closing exactly these). */
+  onDeal: () => void;
 }) {
   const [title, setTitle] = useState('');
   const [busy, setBusy] = useState(false);
@@ -45,8 +47,11 @@ export function GroupBar({ picked, total, nameHint, moving, onSelectAll, onClear
       <button type="button" className="link" onClick={onClear}>none</button>
       <label>Name it <input value={title} maxLength={200} placeholder={nameHint} aria-label="Name for the incident"
         onChange={(e) => setTitle(e.target.value)} /></label>
-      <button type="button" onClick={make} disabled={busy}>{busy ? 'Grouping…' : 'Group as one incident'}</button>
-      <span className="muted small">Closes nothing. The rest stays as it is.</span>
+      <button type="button" className="secondary" onClick={make} disabled={busy}>
+        {busy ? 'Grouping…' : 'Group as one incident'}</button>
+      <button type="button" onClick={onDeal} disabled={busy}>Deal with these {picked.length} together…</button>
+      <span className="muted small">Grouping closes nothing. Dealing with them records one decision for exactly these;
+        what you did not tick stays open.</span>
       {moving.map((m) => (
         <span key={m.title} className="warn small group-move">
           {m.ticked} of these {m.ticked === 1 ? 'is' : 'are'} already in the group "{m.title}"

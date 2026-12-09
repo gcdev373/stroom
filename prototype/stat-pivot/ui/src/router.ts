@@ -18,6 +18,8 @@
 //   #/rules/<ruleId>                 one known behaviour: what it tolerates, why, and who recorded it
 //   #/entities[/<kind>]              every entity, ordered by how many open findings relate to it
 //   #/entity/<kind>:<name>           one entity: what is open about it, then what was closed before
+//   #/together/<kind>:<name>         the findings ticked on that entity page, dealt with in one decision
+//                                    (the ids are kept in session storage under the same key, so a reload keeps them)
 import { useEffect, useState } from 'react';
 
 export type Route =
@@ -34,7 +36,8 @@ export type Route =
   | { name: 'rules' }
   | { name: 'rule'; ruleId: string }
   | { name: 'entities'; kind: string | null }
-  | { name: 'entity'; node: string };
+  | { name: 'entity'; node: string }
+  | { name: 'together'; node: string };
 
 export function parse(hash: string): Route {
   const parts = hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
@@ -63,6 +66,7 @@ export function parse(hash: string): Route {
   if (parts[0] === 'new-systems') return parts[1] ? { name: 'new-system', system: parts[1] } : { name: 'new-systems' };
   if (parts[0] === 'entities') return { name: 'entities', kind: parts[1] ?? null };
   if (parts[0] === 'entity' && parts[1]) return { name: 'entity', node: parts[1] };
+  if (parts[0] === 'together' && parts[1]) return { name: 'together', node: parts[1] };
   if (parts[0] === 'rules') return parts[1] ? { name: 'rule', ruleId: parts[1] } : { name: 'rules' };
   return { name: 'overview' };
 }
@@ -98,6 +102,8 @@ export function href(route: Route): string {
       return `#/rules/${encodeURIComponent(route.ruleId)}`;
     case 'entities':
       return route.kind ? `#/entities/${encodeURIComponent(route.kind)}` : '#/entities';
+    case 'together':
+      return `#/together/${encodeURIComponent(route.node)}`;
     case 'entity':
       return `#/entity/${encodeURIComponent(route.node)}`;
     default:

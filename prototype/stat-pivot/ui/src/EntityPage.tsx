@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import { api } from './api';
 import { KIND_ONE } from './Entities';
 import { GroupBar } from './GroupBar';
+import { go } from './router';
+import { rememberSelection } from './SelectionPage';
 import { findingSummary, findingTitle, when } from './format';
 import { ConcernBadge } from './Overview';
 import type { EntityFinding, EntityGroup, EntityView, Finding } from './types';
@@ -131,7 +133,8 @@ export function EntityPage({ node }: { node: string }) {
       {view.groups.length > 0 && (
         <GroupBar picked={[...picked]} total={bulk.length} moving={moving}
           nameHint={firstTicked?.headline ?? 'Name for the incident (optional)'}
-          onSelectAll={() => setPicked(new Set(bulk))} onClear={() => setPicked(new Set())} />
+          onSelectAll={() => setPicked(new Set(bulk))} onClear={() => setPicked(new Set())}
+          onDeal={() => { rememberSelection(view.node, [...picked]); go({ name: 'together', node: view.node }); }} />
       )}
       {view.groups.length === 0 && <p className="muted">Nothing is open about {view.name}.</p>}
       {tiers.filter((t) => t !== 'context').map((t) => (

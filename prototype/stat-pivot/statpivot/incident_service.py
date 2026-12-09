@@ -117,6 +117,7 @@ class IncidentService:
             "stages": stage_list(incident) if incident.get("chain") else None,
             "gaps": self.gaps(incident),
             "focus_finding_id": focus,
+            "closed_finding_ids": sorted(set(incident["finding_ids"]) & self.store.closed_ids()),
             "centres": incident_centres(incident),           # what it involves: each a way in to everything open about it
             "series": self.store.series_for_finding(finding),
             "findings": [m for m in members if m],

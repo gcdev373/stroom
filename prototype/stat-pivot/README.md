@@ -29,7 +29,7 @@ Nothing here is wired into the Gradle build.
 cd prototype/stat-pivot
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m statpivot build          # entity map + 6 weeks of synthetic events + trawl (~10 s)
-.venv/bin/python -m pytest -q                # 210 tests, ~10 min
+.venv/bin/python -m pytest -q                # 217 tests, ~10 min
 
 (cd ui && npm ci && npm run build)            # builds ui/dist, served by the backend
 .venv/bin/python -m statpivot serve           # http://127.0.0.1:8765 (loopback only by default)
@@ -330,7 +330,26 @@ single incident, with an optional name, and takes you to its page. Grouping reco
 * API: `POST /api/groups`, `PATCH /api/groups/{id}` (rename), `DELETE /api/groups/{id}`. Grouping re-runs the trawl
   (a few seconds), as it changes how incidents are built.
 
-A decision over a selection, with the rest left open, is the next step.
+**Dealing with a selection together, leaving the rest open.** "Deal with these N together…" (next to "Group as one
+incident") opens `#/together/<kind>:<name>` for exactly the ticked findings (`POST /api/selections`). It lists them and
+says in words what it leaves open ("2 findings of <incident> stay open, to deal with separately"), then shows the same
+decision panel as for a single finding. Grouping and dealing with them are independent: group without deciding, decide
+without grouping, or both.
+
+* **The decision is over the combined activity.** The tick boxes, the new-normal candidates, the default level and the
+  four-week preview are all worked out from the *union* of the findings' events (an event behind two findings is counted
+  once). Anything the findings do not share (their action, measure or kind) is left open in the rule rather than limited to
+  one finding's. The preview counts what the level counts (a level in "updates a day" is checked against updates, not
+  against everything the scope did).
+* **It closes exactly what was ticked.** One decision, one reason, one closure recording those finding ids. What was not
+  ticked stays open as its own incident, with the rest of that incident's findings intact; the closed ones become history
+  on the entity page and in the Closed view.
+* **The incident says so.** An incident with some findings closed shows "8 of 10 findings are closed by earlier
+  decisions; the other 2 are still open" (`closed_count` / `closed_finding_ids`). Closing the remainder later closes only
+  what is still open, so closures never overlap.
+* **Escalate and data quality** over a selection behave as for one finding: a watch note on each ticked entity, a
+  source-quality note on the ticked feed; neither closes anything.
+* A closed finding cannot be selected (revoke the rule that closed it first).
 
 **Known behaviours have pages.** Every rule is a page (`#/rules/<id>`, `GET /api/rules/{id}`) with its summary in words,
 the analyst's reason, what it is about (linked to the graph), the incident it was recorded from and its history. The

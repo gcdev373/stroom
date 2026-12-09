@@ -129,7 +129,8 @@ class Store:
     def _incident(self, row: dict[str, Any]) -> dict[str, Any]:
         doc = json.loads(row["doc"])
         status = row["status"]
-        if status != "suppressed" and doc["finding_ids"] and set(doc["finding_ids"]) <= self.closed_ids():
+        closed_ids_now = self.closed_ids()
+        if status != "suppressed" and doc["finding_ids"] and set(doc["finding_ids"]) <= closed_ids_now:
             status = "closed"                      # the whole incident was closed by a decision
         group = doc.get("group")
         if group:
@@ -139,7 +140,8 @@ class Store:
                 title = current.get("title")
                 doc = {**doc, "group": {**group, "title": title},
                        "headline": title or group.get("auto_headline") or doc["headline"]}
-        return {**doc, "status": status, "rank": row["rank"]}
+        closed_now = closed_ids_now & set(doc["finding_ids"])
+        return {**doc, "status": status, "rank": row["rank"], "closed_count": len(closed_now)}
 
     def list_incidents(self, category: str | None = None, include_suppressed: bool = False,
                        limit: int = 200) -> list[dict[str, Any]]:

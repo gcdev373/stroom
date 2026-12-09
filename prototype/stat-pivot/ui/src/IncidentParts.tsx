@@ -5,7 +5,7 @@ import { ConcernBadge } from './Overview';
 import { num, when } from './format';
 import type { AutoPivot, Incident } from './types';
 
-export function Story({ incident, centres = [] }: { incident: Incident; centres?: string[] }) {
+export function Story({ incident, centres = [], closed = 0 }: { incident: Incident; centres?: string[]; closed?: number }) {
   return (
     <section className="panel story">
       <div className="story-head">
@@ -16,6 +16,10 @@ export function Story({ incident, centres = [] }: { incident: Incident; centres?
         <span className="muted small">{incident.finding_count} finding{incident.finding_count === 1 ? '' : 's'} · {when(incident.start)} – {when(incident.end)}</span>
       </div>
       <h1 className="story-headline">{incident.headline}</h1>
+      {closed > 0 && (
+        <p className="part-closed small"><strong>{closed} of {incident.finding_count} findings are closed</strong> by earlier
+          decisions; the other {incident.finding_count - closed} are still open. <a href="#/closed">See what was closed and why</a>.</p>
+      )}
       <ul className="facts">{incident.facts.map((f, i) => <li key={i}>{f}</li>)}</ul>
       {centres.length > 0 && (
         <p className="small involves">Involves:{' '}

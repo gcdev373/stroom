@@ -40,11 +40,36 @@ def _own_column(entity_dim: str) -> str | None:
     return _SCOPE_COLUMN.get(entity_dim)
 
 
+def combine(primary: dict[str, Any], findings: list[dict[str, Any]]) -> dict[str, Any]:
+    """One finding standing for a selection of them: the primary's identity, the earliest bucket (so previews look back
+    from before all of them), and ``*`` for anything the members do not share (a rule over several findings must not be
+    limited to one finding's action, measure or kind). ``_union`` carries the members for :func:`activity`."""
+    from statpivot.feednormal import is_feed_finding
+
+    if len(findings) <= 1 or all(is_feed_finding(f) for f in findings):
+        return primary
+    same = lambda key: len({f[key] for f in findings}) == 1          # noqa: E731
+    return {**primary, "_union": list(findings), "bucket": min(str(f["bucket"]) for f in findings),
+            **{key: (primary[key] if same(key) else "*") for key in ("action", "measure", "kind")}}
+
+
 def activity(con: duckdb.DuckDBPyConnection, finding: dict[str, Any]) -> list[dict[str, Any]]:
-    """The events behind a finding, one row per (hour, user, machine, department, server, application, ...)."""
-    where, params = finding_activity_sql(finding)
+    """The events behind a finding (or a selection: see :func:`combine`), one row per (hour, user, machine, department,
+    server, application, ...). A selection's activity is the union of its members' events; those that are about a
+    feed's delay or volume have no activity of their own to add."""
+    from statpivot.feednormal import is_feed_finding
+
+    members = [m for m in finding.get("_union") or [finding] if not is_feed_finding(m)] or [finding]
     cols = ", ".join(ACTIVITY_COLUMNS)
-    rows = con.execute(f"SELECT hour, {cols}, sum(events) FROM contrib WHERE {where} GROUP BY ALL", params).fetchall()
+    if len(members) == 1:
+        where, params = finding_activity_sql(members[0])
+        sql = f"SELECT hour, {cols}, sum(events) FROM contrib WHERE {where} GROUP BY ALL"
+    else:
+        parts = [finding_activity_sql(m) for m in members]
+        params = [p for _, ps in parts for p in ps]
+        union = " UNION ".join(f"SELECT rowid FROM contrib WHERE {w}" for w, _ in parts)
+        sql = f"SELECT hour, {cols}, sum(events) FROM contrib WHERE rowid IN ({union}) GROUP BY ALL"
+    rows = con.execute(sql, params).fetchall()
     return [{"hour": r[0], **dict(zip(ACTIVITY_COLUMNS, r[1:-1])), "events": int(r[-1])} for r in rows]
 
 
@@ -108,6 +133,9 @@ def preview(con: duckdb.DuckDBPyConnection, items: list[dict[str, str]], weekday
         return feednormal.preview(con, finding, weekdays, hours, level)
     where, params = scope_sql(items)
     window = window_sql(weekdays, hours)
+    action = (finding or {}).get("action")
+    if action not in (None, "", "*"):             # the level is "updates a day", so count updates, not everything
+        where, params = f"{where} AND action = ?", params + [action]
     rows = con.execute(
         f"SELECT date_trunc('day', hour) d, sum(events) FROM contrib WHERE {where}"
         f"{' AND ' + window if window else ''} AND hour < ? AND hour >= ? GROUP BY 1",

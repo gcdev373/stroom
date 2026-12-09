@@ -62,6 +62,10 @@ class MarkLive(BaseModel):
     expected_actions: list[str] | None = None
 
 
+class SelectionBody(BaseModel):
+    finding_ids: list[str] = Field(min_length=1, max_length=500)
+
+
 class GroupBody(BaseModel):
     finding_ids: list[str] = Field(min_length=1, max_length=500)
     title: str | None = Field(default=None, max_length=200)
@@ -256,6 +260,11 @@ def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = N
         return {**rule, "nodes": rule_nodes(rule), "summary": describe_artefact(rule), "incident_id": incident_id}
 
     entity_views = EntityViews(service.store, service.state)
+
+    @app.post("/api/selections")
+    def open_selection(body: SelectionBody, user: str = Depends(current_user)) -> dict[str, Any]:
+        """A session over several findings, for one decision that closes exactly these (the rest stays open)."""
+        return service.open_selection(body.finding_ids, user)
 
     @app.post("/api/groups")
     def group_findings(body: GroupBody, user: str = Depends(current_user)) -> dict[str, Any]:

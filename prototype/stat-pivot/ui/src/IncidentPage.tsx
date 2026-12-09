@@ -99,7 +99,7 @@ export function IncidentPage({ incidentId, step, focus = null, ontology }: {
   return (
     <div className="incident-page">
       <a href={`#/category/${incident.category}`} className="link">← {incident.category.replace('_', ' ')}</a>
-      <Story incident={incident} centres={view.centres} />
+      <Story incident={incident} centres={view.centres} closed={view.closed_finding_ids.length} />
       {incident.group && <GroupNote group={incident.group} onChanged={reload} />}
       {view.stages && <StagePanel incident={incident} stages={view.stages} />}
       <EventHealthPanel incident={incident} />

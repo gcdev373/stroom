@@ -111,8 +111,16 @@ export interface HealthPeriod { feed: string; status: string; start: string; end
 /** A question the analyst asked and the assistant's answer to it. */
 export interface Exchange { question: string; answer: string | null; at: string; error: boolean }
 
+/** Several findings chosen to be dealt with together, and what that leaves open. */
+export interface SelectionView {
+  findings: Pick<Finding, 'finding_id' | 'kind' | 'grain' | 'entity_dim' | 'entity' | 'action' | 'measure' | 'bucket' | 'value' | 'expected' | 'score' | 'source_health'>[];
+  primary_finding_id: string;
+  leaves_open: { incident_id: string; headline: string; findings: number }[];
+}
+
 export interface SessionView {
   session_id: string;
+  selection: SelectionView | null;
   conversation: Exchange[];
   finding: Finding;
   series: Series;
@@ -377,6 +385,8 @@ export interface AttackChain {
 export interface Incident {
   /** Set when an analyst grouped these findings into one incident. */
   group?: IncidentGroup | null;
+  /** How many of its findings a decision has closed (some, when the decision covered a selection). */
+  closed_count?: number;
   incident_id: string;
   rank: number;
   category: string;
@@ -461,6 +471,8 @@ export interface IncidentView {
   focus_finding_id: string;
   /** The entities the incident involves, as kind:name, each linking to everything open about it. */
   centres: string[];
+  /** Findings of this incident that a decision has closed (a decision over a selection closes only some). */
+  closed_finding_ids: string[];
   series: Series;
   findings: Finding[];
   auto_pivots: AutoPivot[];

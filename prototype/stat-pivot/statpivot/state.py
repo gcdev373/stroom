@@ -362,8 +362,10 @@ class StateStore:
                                      finding["finding_id"], decision_id, rationale)
         elif decision == "benign_one_off":
             day = anchor.replace(hour=0, minute=0, second=0, microsecond=0)
+            last = max((datetime.fromisoformat(str(m["bucket"])) for m in finding.get("_union") or []), default=anchor)
+            last_day = last.replace(hour=0, minute=0, second=0, microsecond=0)
             default = {**({} if overrides.get("scope") else scope), "start": day.isoformat(),
-                       "end": (day + timedelta(days=1)).isoformat()}
+                       "end": (max(day, last_day) + timedelta(days=1)).isoformat()}
             artefact = self.add_rule("baseline_exclusion", {**default, **overrides}, user, anchor,
                                      finding["finding_id"], decision_id, rationale)
         elif decision == "benign_new_normal":

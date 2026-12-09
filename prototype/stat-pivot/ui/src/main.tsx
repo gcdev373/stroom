@@ -12,6 +12,7 @@ import { FindingsList, Rules, SourceHealth } from './Views';
 import { RulePage } from './RulePage';
 import { EntityList } from './Entities';
 import { EntityPage } from './EntityPage';
+import { SelectionPage, selectionOf } from './SelectionPage';
 import './styles.css';
 
 function SignIn({ onDone }: { onDone: () => void }) {
@@ -70,6 +71,7 @@ function App() {
         {route.name === 'rule' && <RulePage ruleId={route.ruleId} />}
         {route.name === 'entities' && <EntityList kind={route.kind} />}
         {route.name === 'entity' && <EntityPage node={route.node} />}
+        {route.name === 'together' && <SelectionPage ids={selectionOf(route.node)} back={`#/entity/${encodeURIComponent(route.node)}`} />}
       </div>
     </>
   );

@@ -39,6 +39,8 @@ class Session:
     trail: list[dict[str, Any]] = field(default_factory=list)
     prefetched: dict[str, Any] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
+    # When the analyst chose several findings to deal with together: all of them (``finding`` is the most concerning).
+    selection: list[dict[str, Any]] = field(default_factory=list)
 
 
 class TriageService:
@@ -110,6 +112,48 @@ class TriageService:
             self._prefetch(session, assessment)
         return self.view(session.session_id)
 
+    def open_selection(self, finding_ids: list[str], user: str) -> dict[str, Any]:
+        """Start a session over several findings: one decision, one reason, over exactly these. Nothing is closed by
+        opening it. The session's finding is the most concerning of them; the rest ride along in ``selection``."""
+        ids = list(dict.fromkeys(finding_ids))
+        if not ids:
+            raise StateError("Choose at least one finding")
+        found = [self.finding_or_404(f) for f in ids]
+        closed = sorted(set(ids) & self.store.closed_ids())
+        if closed:
+            raise StateError(f"{len(closed)} of these findings are already closed; leave them out, or revoke the rule "
+                             "that closed them")
+        primary = max(found, key=lambda f: (f["score"], f["finding_id"]))
+        session = Session("t-" + uuid.uuid4().hex[:10], primary, user, Tools(self.store, self.state, primary),
+                          selection=found)
+        self.sessions[session.session_id] = session
+        return self.view(session.session_id)
+
+    def _effective(self, session: Session) -> dict[str, Any]:
+        """The finding the decision is about: the session's own, or the union of a selection (see ``combine``)."""
+        from statpivot.newnormal import combine
+
+        return combine(session.finding, session.selection) if session.selection else session.finding
+
+    def _selection_view(self, session: Session) -> dict[str, Any] | None:
+        """What a selection is, and what it leaves open: the other findings of the incidents it comes from."""
+        if not session.selection:
+            return None
+        chosen = {f["finding_id"] for f in session.selection}
+        closed = self.store.closed_ids()
+        left: dict[str, dict[str, Any]] = {}
+        for finding in session.selection:
+            incident = self.store.get_incident(self.store.incident_id_for_finding(finding["finding_id"]) or "")
+            if incident and incident["incident_id"] not in left:
+                rest = [f for f in incident["finding_ids"] if f not in chosen and f not in closed]
+                if rest:
+                    left[incident["incident_id"]] = {"incident_id": incident["incident_id"],
+                                                     "headline": incident["headline"], "findings": len(rest)}
+        keep = ("finding_id", "kind", "grain", "entity_dim", "entity", "action", "measure", "bucket", "value", "expected",
+                "score", "source_health")
+        return {"findings": [{k: f[k] for k in keep} for f in session.selection],
+                "primary_finding_id": session.finding["finding_id"], "leaves_open": list(left.values())}
+
     def session_or_404(self, session_id: str) -> Session:
         session = self.sessions.get(session_id)
         if not session:
@@ -135,6 +179,7 @@ class TriageService:
                               "error": bool(e["assessment"].get("error"))}
                              for e in session.trail if e["type"] == "assessment" and e.get("question")],
             "decision_options": DECISIONS,
+            "selection": self._selection_view(session),
         }
 
     def run_step(self, session_id: str, spec: dict[str, Any], proposed: bool) -> dict[str, Any]:
@@ -206,7 +251,7 @@ class TriageService:
         from statpivot.scopeadvice import rule_based_advice
 
         session = self.session_or_404(session_id)
-        finding = session.finding
+        finding = self._effective(session)
         with self.store.cursor() as con:
             options = candidates(con, finding, self.entity_map.working_hours)
             dims = feed_dimensions(con, finding) if is_feed_finding(finding) else dimensions(activity(con, finding))
@@ -242,8 +287,8 @@ class TriageService:
         except ScopeError as exc:
             raise StateError(str(exc)) from exc
         with self.store.cursor() as con:
-            return preview(con, items, weekdays, hours, level, datetime.fromisoformat(session.finding["bucket"]),
-                           session.finding)
+            effective = self._effective(session)
+            return preview(con, items, weekdays, hours, level, datetime.fromisoformat(str(effective["bucket"])), effective)
 
     def evaluate_new_normal(self, session_id: str, scope: list[dict[str, str]], window: str | None,
                             custom: dict[str, Any] | None) -> dict[str, Any]:
@@ -258,14 +303,14 @@ class TriageService:
         except ScopeError as exc:
             raise StateError(str(exc)) from exc
         with self.store.cursor() as con:
-            return evaluate(con, session.finding, self.entity_map.working_hours, items, window, custom)
+            return evaluate(con, self._effective(session), self.entity_map.working_hours, items, window, custom)
 
     def explain_outcome(self, session_id: str, decision: str, rule: dict[str, Any]) -> dict[str, Any]:
         """What a decision other than the new normal would record, in the same words, with the defaults it starts from
         (a ceiling 40% above what was seen, and working hours for something people do)."""
         from statpivot.words import explain_outcome
 
-        finding = self.session_or_404(session_id).finding
+        finding = self._effective(self.session_or_404(session_id))
         rule = dict(rule or {})
         if decision == "benign_expected":
             if rule.get("ceiling") in (None, "") and finding.get("value"):
@@ -286,16 +331,17 @@ class TriageService:
                ai_draft: dict[str, Any] | None) -> dict[str, Any]:
         """Record the analyst's decision and the artefact it creates (rule, exclusion or annotation)."""
         session = self.session_or_404(session_id)
+        finding = self._effective(session)
         rule = dict(rule or {})
         expires_days = rule.pop("expires_days", None)
         if expires_days:
-            start = datetime.fromisoformat(session.finding["bucket"]).replace(hour=0, minute=0) - timedelta(days=1)
+            start = datetime.fromisoformat(str(finding["bucket"])).replace(hour=0, minute=0) - timedelta(days=1)
             rule.setdefault("valid_from", start.isoformat())
             rule["expires"] = (datetime.fromisoformat(rule["valid_from"])
                                + timedelta(days=int(expires_days))).isoformat()
         rule = {key: value for key, value in rule.items() if value not in (None, "", [])}
         evidence = [entry.get("step_id") for entry in session.trail if entry["type"] == "step"]
-        outcome = self.state.record_decision(session.finding, decision, rationale, session.user,
+        outcome = self.state.record_decision(finding, decision, rationale, session.user,
                                              session.session_id, evidence, ai_draft, rule)
         outcome["closure"] = self._close_if_final(session, decision, rationale, outcome)
         if not outcome.get("duplicate"):
@@ -310,6 +356,10 @@ class TriageService:
         incident_id = self.store.incident_id_for_finding(session.finding["finding_id"])
         incident = self.store.get_incident(incident_id) if incident_id else None
         finding_ids = incident["finding_ids"] if incident else [session.finding["finding_id"]]
+        if session.selection:                    # a selection closes exactly what was chosen: the rest stays open
+            finding_ids = [f["finding_id"] for f in session.selection]
+        else:                                    # the whole incident: whatever an earlier decision has not closed
+            finding_ids = [f for f in finding_ids if f not in self.store.closed_ids()] or finding_ids
         artefact = outcome.get("artefact") or {}
         summary = describe_artefact(artefact)
         return self.state.close_incident(incident_id or "", finding_ids, outcome["decision_id"],
