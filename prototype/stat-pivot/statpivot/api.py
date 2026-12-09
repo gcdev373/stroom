@@ -62,6 +62,15 @@ class MarkLive(BaseModel):
     expected_actions: list[str] | None = None
 
 
+class GroupBody(BaseModel):
+    finding_ids: list[str] = Field(min_length=1, max_length=500)
+    title: str | None = Field(default=None, max_length=200)
+
+
+class GroupTitle(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+
+
 class NewNormalEvaluate(BaseModel):
     scope: list[dict[str, str]]
     window: str | None = None
@@ -247,6 +256,19 @@ def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = N
         return {**rule, "nodes": rule_nodes(rule), "summary": describe_artefact(rule), "incident_id": incident_id}
 
     entity_views = EntityViews(service.store, service.state)
+
+    @app.post("/api/groups")
+    def group_findings(body: GroupBody, user: str = Depends(current_user)) -> dict[str, Any]:
+        """Group findings into one incident (an analyst's grouping: exact, and kept across re-trawls)."""
+        return service.group_findings(body.finding_ids, body.title, user)
+
+    @app.patch("/api/groups/{group_id}")
+    def rename_group(group_id: str, body: GroupTitle, _: str = Depends(current_user)) -> dict[str, Any]:
+        return service.state.rename_group(group_id, body.title)
+
+    @app.delete("/api/groups/{group_id}")
+    def ungroup(group_id: str, _: str = Depends(current_user)) -> dict[str, Any]:
+        return service.ungroup(group_id)
 
     @app.get("/api/entity-views")
     def entity_list(kind: str | None = None, q: str = "", include_quiet: bool = False, limit: int = 100) -> dict[str, Any]:

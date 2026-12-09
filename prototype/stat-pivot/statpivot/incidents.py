@@ -91,11 +91,15 @@ def related_keys(f: dict[str, Any], e: dict[str, Any], driver: str | None) -> se
 
 
 def group_findings(findings: list[dict[str, Any]], enrich: list[dict[str, Any]],
-                   drivers: list[str | None], chains: list[set[str]] | None = None) -> list[list[int]]:
+                   drivers: list[str | None], chains: list[set[str]] | None = None,
+                   pinned: list[list[int]] | None = None) -> list[list[int]]:
     """Group findings that are close in time and share a key, or that are the same actor behaving the same way.
 
     ``chains`` holds each finding's relationship keys (hosts, addresses, accounts; see :mod:`statpivot.chain`). Two
     findings that share one and are within the chain gap are the same attack, however different their entities.
+
+    ``pinned`` holds the analyst's groups (indexes into ``findings``). A pinned finding joins only its own group, and a
+    group takes nothing else in: an analyst's grouping is exact, however the automatic rules would have grouped them.
     """
     groups = _Groups(len(findings))
     windows = [finding_window(f) for f in findings]
@@ -107,8 +111,12 @@ def group_findings(findings: list[dict[str, Any]], enrich: list[dict[str, Any]],
             for f, e, d, c, x in zip(findings, enrich, drivers, chains, exclusive)]
     actors = [None if x else (e.get("actor") if f["kind"] in ACTOR_KINDS or f["entity_dim"] == "user" else None)
               for f, e, x in zip(findings, enrich, exclusive)]
+    pinned = pinned or []
+    pinned_in = {i for group in pinned for i in group}
     for i in range(len(findings)):
         for j in range(i + 1, len(findings)):
+            if i in pinned_in or j in pinned_in:
+                continue
             (si, ei), (sj, ej) = windows[i], windows[j]
             gap = CHAIN_GAP if chains[i] and chains[j] else GROUP_GAP
             close = si < ej + gap and sj < ei + gap
@@ -116,6 +124,9 @@ def group_findings(findings: list[dict[str, Any]], enrich: list[dict[str, Any]],
                 groups.union(i, j)
             elif actors[i] and actors[i] == actors[j]:
                 groups.union(i, j)  # the same person doing the same kind of thing, however far apart
+    for group in pinned:
+        for i in group[1:]:
+            groups.union(group[0], i)
     buckets: dict[int, list[int]] = {}
     for i in range(len(findings)):
         buckets.setdefault(groups.find(i), []).append(i)
@@ -325,14 +336,26 @@ def drivers_of(indexes: list[int], drivers: list[str | None]) -> list[str | None
     return [drivers[i] for i in indexes]
 
 
-def build_incidents(con: duckdb.DuckDBPyConnection, entity_map: EntityMap,
-                    findings: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
-    """Enrich, group and score findings. Returns (incidents ordered by concern, finding_id -> incident_id)."""
+def build_incidents(con: duckdb.DuckDBPyConnection, entity_map: EntityMap, findings: list[dict[str, Any]],
+                    groupings: list[dict[str, Any]] | None = None
+                    ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Enrich, group and score findings. Returns (incidents ordered by concern, finding_id -> incident_id).
+
+    ``groupings`` are the analyst's groups ({group_id, title, finding_ids, user, created}); a group keeps its own
+    incident id across re-trawls, whatever its members, and a finding that has since gone just drops out of it."""
     enrich = [enrich_finding(con, f) for f in findings]
     drivers = [driver_system(con, f) for f in findings]
     chains = [chain_keys(con, f) for f in findings]
     incidents: list[dict[str, Any]] = []
-    for indexes in group_findings(findings, enrich, drivers, chains):
+    index_of = {f["finding_id"]: i for i, f in enumerate(findings)}
+    pinned, group_at = [], {}
+    for grouping in groupings or []:
+        idxs = [index_of[f] for f in grouping["finding_ids"] if f in index_of and index_of[f] not in group_at]
+        if idxs:
+            pinned.append(idxs)
+            for i in idxs:
+                group_at[i] = grouping
+    for indexes in group_findings(findings, enrich, drivers, chains, pinned):
         members = [findings[i] for i in indexes]
         member_enrich = [enrich[i] for i in indexes]
         p = choose_primary(members, member_enrich)
@@ -373,8 +396,15 @@ def build_incidents(con: duckdb.DuckDBPyConnection, entity_map: EntityMap,
             facts.append(f"No change within 6 hours before; the latest was {changes[0]['time'][:16]} "
                          f"({changes[0]['description'] or changes[0]['user']})")
         key = "|".join(sorted(m["finding_id"] for m in members))
+        grouping = group_at.get(indexes[0])
+        auto_text = text
+        if grouping and grouping.get("title"):
+            text = grouping["title"]
         incidents.append({
-            "incident_id": hashlib.sha256(key.encode()).hexdigest()[:12],
+            "incident_id": grouping["group_id"] if grouping else hashlib.sha256(key.encode()).hexdigest()[:12],
+            "group": ({"group_id": grouping["group_id"], "title": grouping.get("title"), "user": grouping["user"],
+                       "created": grouping["created"], "auto_headline": auto_text,
+                       "members": len(grouping["finding_ids"]), "present": len(members)} if grouping else None),
             "primary_finding_id": primary["finding_id"], "finding_ids": [m["finding_id"] for m in members],
             "finding_count": len(members), "category": category, "secondary_categories": secondary,
             "concern_score": score, "concern_level": concern_level(score), "headline": text, "facts": facts,

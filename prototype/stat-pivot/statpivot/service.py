@@ -53,6 +53,7 @@ class TriageService:
         self.store.closed_provider = self.state.closed_finding_ids
         self.store.rules_provider = self.state.rules_by_node
         self.store.notes_provider = self.state.notes_by_node
+        self.store.groups_provider = self.state.groups
         if engine is not None:
             self.engine = engine
         elif config.llm.enabled:
@@ -332,6 +333,31 @@ class TriageService:
         return self.state.add_rule("system_live", body, user, datetime.fromisoformat(when), None, None,
                                    rationale.strip())
 
+    def group_findings(self, finding_ids: list[str], title: str | None, user: str) -> dict[str, Any]:
+        """Treat these findings as one incident, whatever the automatic grouping made of them (an analyst's grouping is
+        exact and survives re-trawls). Closes nothing: the decision is separate. Rebuilds the incidents, which takes a
+        few seconds. Findings already closed cannot be grouped, since a closure belongs to the incident it closed."""
+        known = {f["finding_id"] for f in self.store.query("SELECT finding_id FROM findings")}
+        missing = [f for f in finding_ids if f not in known]
+        if missing:
+            raise NotFound(f"No such finding: {', '.join(missing[:3])}")
+        closed = sorted(set(finding_ids) & self.store.closed_ids())
+        if closed:
+            raise StateError(f"{len(closed)} of these findings are already closed; reopen them (revoke the rule that "
+                             "closed them) before grouping them with others")
+        before = {i["incident_id"] for i in self.store.list_incidents(include_suppressed=True, limit=5000)
+                  if set(i["finding_ids"]) & set(finding_ids)}
+        group = self.state.create_group(finding_ids, title, user)
+        self.retrawl()
+        return {**group, "incident_id": group["group_id"], "replaced_incidents": sorted(before)}
+
+    def ungroup(self, group_id: str) -> dict[str, Any]:
+        """Dissolve an analyst's grouping: its findings go back to being grouped automatically."""
+        group = self.state.delete_group(group_id)
+        self.retrawl()
+        return {**group, "incident_ids": sorted({self.store.incident_id_for_finding(f) or ""
+                                                  for f in group["finding_ids"]} - {""})}
+
     def retrawl(self) -> dict[str, Any]:
         """Re-run the trawler with the current rules and exclusions, then reload the store."""
         from statpivot.trawl import Trawler, exclusions_from_rules
@@ -340,7 +366,7 @@ class TriageService:
         result = Trawler(self.entity_map, exclusions=exclusions_from_rules(exclusions),
                          system_live=self.state.live_systems()).run(
             self.config.data_dir / "events.parquet", self.config.data_dir, rules=known,
-            new_normals=self.state.new_normal_rules())
+            new_normals=self.state.new_normal_rules(), groupings=self.state.groups())
         self.store.reload()
         return result.report
 

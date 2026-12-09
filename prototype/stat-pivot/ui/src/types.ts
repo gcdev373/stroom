@@ -296,6 +296,8 @@ export interface EntityGroup {
   tier: 'about' | 'incident' | 'context'; findings: EntityFinding[];
   /** How many findings the incident has in all (some may not relate to this entity), and the reason all shown share. */
   size: number; why: string | null;
+  /** Set when an analyst grouped this incident: grouping any of its findings again moves them out of it. */
+  grouped: { group_id: string; title: string | null; user: string } | null;
 }
 
 export interface EntityView {
@@ -310,6 +312,13 @@ export interface EntityView {
 export interface EntityRow {
   kind: string; name: string; node: string; open: number; incidents: number; closed: number; suppressed: number;
   top_concern: number; top_score: number;
+}
+
+/** An analyst's grouping: these findings are one incident, whatever the automatic grouping made of them. */
+export interface IncidentGroup {
+  group_id: string; title: string | null; user: string; created: string; auto_headline: string;
+  /** How many findings were grouped, and how many of them are still findings now (a re-trawl can drop some). */
+  members: number; present: number;
 }
 
 export interface EntityHit { kind: string; id: string; events: number; degree: number }
@@ -366,6 +375,8 @@ export interface AttackChain {
 }
 
 export interface Incident {
+  /** Set when an analyst grouped these findings into one incident. */
+  group?: IncidentGroup | null;
   incident_id: string;
   rank: number;
   category: string;

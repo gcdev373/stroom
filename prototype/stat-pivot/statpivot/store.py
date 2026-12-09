@@ -56,6 +56,7 @@ class Store:
         self.closed_provider: Callable[[], set[str]] = lambda: set()
         self.rules_provider: Callable[[], dict[str, int]] = lambda: {}
         self.notes_provider: Callable[[], dict[str, list[dict[str, Any]]]] = lambda: {}
+        self.groups_provider: Callable[[], list[dict[str, Any]]] = lambda: []
         self.reload()
 
     def reload(self) -> None:
@@ -130,6 +131,14 @@ class Store:
         status = row["status"]
         if status != "suppressed" and doc["finding_ids"] and set(doc["finding_ids"]) <= self.closed_ids():
             status = "closed"                      # the whole incident was closed by a decision
+        group = doc.get("group")
+        if group:
+            # The title can be edited without re-trawling: show the group's current one.
+            current = next((g for g in self.groups_provider() if g["group_id"] == group["group_id"]), None)
+            if current is not None:
+                title = current.get("title")
+                doc = {**doc, "group": {**group, "title": title},
+                       "headline": title or group.get("auto_headline") or doc["headline"]}
         return {**doc, "status": status, "rank": row["rank"]}
 
     def list_incidents(self, category: str | None = None, include_suppressed: bool = False,

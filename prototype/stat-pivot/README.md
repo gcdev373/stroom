@@ -29,7 +29,7 @@ Nothing here is wired into the Gradle build.
 cd prototype/stat-pivot
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m statpivot build          # entity map + 6 weeks of synthetic events + trawl (~10 s)
-.venv/bin/python -m pytest -q                # 203 tests, ~8 min
+.venv/bin/python -m pytest -q                # 210 tests, ~10 min
 
 (cd ui && npm ci && npm run build)            # builds ui/dist, served by the backend
 .venv/bin/python -m statpivot serve           # http://127.0.0.1:8765 (loopback only by default)
@@ -310,8 +310,27 @@ one of three ways, and the page says which and why:
 
 Being *related* is deliberately not the same as being *grouped*: seeing a finding for context does not pull it into the
 incident. The incident page lists what it involves ("Involves: ...") and each is a way in to the entity's page; so do the
-graph's side panel ("Its findings") and the rule page. Grouping findings into one incident, and a decision over a
-selection of them with the rest left open, are the next steps.
+graph's side panel ("Its findings") and the rule page.
+
+**Grouping findings into one incident.** Every finding on an entity page has a tick box (so does each incident, to tick
+its findings at once; context findings are ticked one at a time). "Group as one incident" treats whatever is ticked as a
+single incident, with an optional name, and takes you to its page. Grouping records no decision and closes nothing.
+
+* **It is exact.** An analyst's group takes in nothing else and its members join nothing else, however the automatic
+  rules would have grouped them. A group of one finding keeps that finding out of the incident it would have joined.
+* **It survives a re-trawl.** Groups are kept by finding id (finding ids are stable; automatic incident ids are hashes of
+  their members and are not). A group keeps its own id (`g...`), so links to it stay good. A member that has gone just
+  drops out, and the incident page says "N of the M findings grouped are still findings".
+* **A finding is in at most one group.** Grouping a finding again moves it, and a group left with none is removed; the
+  action bar says so first ("3 of these are already in the group 'X', which keeps its other 2").
+* **The name.** Defaults to the system's own headline; type your own ("Attack on wks-0412"). It can be changed later from
+  the incident page without a re-trawl, and the system's own headline is shown there for reference.
+* **Ungroup** (on the incident page) puts the findings back to being grouped automatically. Nothing is closed or lost.
+* **Closed findings cannot be grouped**, because a closure belongs to the incident it closed; revoke the rule first.
+* API: `POST /api/groups`, `PATCH /api/groups/{id}` (rename), `DELETE /api/groups/{id}`. Grouping re-runs the trawl
+  (a few seconds), as it changes how incidents are built.
+
+A decision over a selection, with the rest left open, is the next step.
 
 **Known behaviours have pages.** Every rule is a page (`#/rules/<id>`, `GET /api/rules/{id}`) with its summary in words,
 the analyst's reason, what it is about (linked to the graph), the incident it was recorded from and its history. The

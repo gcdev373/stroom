@@ -10,6 +10,7 @@ import { GraphTile } from './GraphTile';
 import { AutoPivotCard, EventHealthPanel, Story } from './IncidentParts';
 import { StagePanel } from './StagePanel';
 import { go, replace } from './router';
+import { GroupNote } from './GroupNote';
 import { Triage } from './Triage';
 import type { AssessmentStatus, Ontology, PivotSpec, ProposedStep } from './types';
 import { useIncident } from './useIncident';
@@ -75,7 +76,7 @@ export function FindingPage({ findingId, step, ontology }: { findingId: string; 
 export function IncidentPage({ incidentId, step, focus = null, ontology }: {
   incidentId: string; step: number | null; focus?: string | null; ontology: Ontology | null;
 }) {
-  const { view, assessment, error, restart } = useIncident(incidentId, focus);
+  const { view, assessment, error, restart, reload } = useIncident(incidentId, focus);
   const [investigating, setInvestigating] = useState(false);
   // The suggested step the analyst clicked; the investigation runs it once its session is open.
   const [queued, setQueued] = useState<PivotSpec | null>(null);
@@ -99,6 +100,7 @@ export function IncidentPage({ incidentId, step, focus = null, ontology }: {
     <div className="incident-page">
       <a href={`#/category/${incident.category}`} className="link">← {incident.category.replace('_', ' ')}</a>
       <Story incident={incident} centres={view.centres} />
+      {incident.group && <GroupNote group={incident.group} onChanged={reload} />}
       {view.stages && <StagePanel incident={incident} stages={view.stages} />}
       <EventHealthPanel incident={incident} />
       <GapPanel incident={incident} gaps={view.gaps} />

@@ -42,6 +42,9 @@ CREATE TABLE IF NOT EXISTS annotations (
 CREATE TABLE IF NOT EXISTS closures (
   closure_id TEXT PRIMARY KEY, incident_id TEXT NOT NULL, finding_ids TEXT NOT NULL, decision_id TEXT,
   rule_id TEXT, decision TEXT NOT NULL, user TEXT NOT NULL, created TEXT NOT NULL, rationale TEXT, summary TEXT);
+CREATE TABLE IF NOT EXISTS incident_groups (
+  group_id TEXT PRIMARY KEY, title TEXT, finding_ids TEXT NOT NULL, user TEXT NOT NULL, created TEXT NOT NULL,
+  updated TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (
   session_id TEXT PRIMARY KEY, finding_id TEXT NOT NULL, user TEXT NOT NULL, created TEXT NOT NULL,
   updated TEXT NOT NULL, trail TEXT NOT NULL);
@@ -436,6 +439,55 @@ class StateStore:
         self._write("INSERT INTO annotations VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (annotation_id, entity_dim, entity, label, note, user, _now(), finding_id))
         return {"annotation_id": annotation_id, "entity_dim": entity_dim, "entity": entity, "label": label}
+
+    # ------------------------------------------------------------------ analyst groupings of findings
+
+    def groups(self) -> list[dict[str, Any]]:
+        """Every analyst grouping, newest first. A group keeps its findings together as one incident, and apart from
+        every other: it is exact. (A group of one finding keeps that finding out of the incident it would otherwise
+        join.)"""
+        return [{**row, "finding_ids": json.loads(row["finding_ids"])}
+                for row in self._rows("SELECT * FROM incident_groups ORDER BY created DESC")]
+
+    def group_of(self, finding_id: str) -> dict[str, Any] | None:
+        return next((g for g in self.groups() if finding_id in g["finding_ids"]), None)
+
+    def create_group(self, finding_ids: list[str], title: str | None, user: str) -> dict[str, Any]:
+        """Group findings. A finding is in at most one group, so any already in another are moved (and a group left
+        with none is removed). Returns the new group and the ids of the groups that changed."""
+        ids = sorted({str(f) for f in finding_ids})
+        if not ids:
+            raise StateError("Choose at least one finding to group")
+        title = (title or "").strip()[:200] or None
+        changed: list[str] = []
+        for old in self.groups():
+            left = [f for f in old["finding_ids"] if f not in ids]
+            if len(left) != len(old["finding_ids"]):
+                changed.append(old["group_id"])
+                if left:
+                    self._write("UPDATE incident_groups SET finding_ids = ?, updated = ? WHERE group_id = ?",
+                                (json.dumps(left), _now(), old["group_id"]))
+                else:
+                    self._write("DELETE FROM incident_groups WHERE group_id = ?", (old["group_id"],))
+        group_id = "g" + uuid.uuid4().hex[:11]
+        self._write("INSERT INTO incident_groups VALUES (?, ?, ?, ?, ?, ?)",
+                    (group_id, title, json.dumps(ids), user, _now(), _now()))
+        return {"group_id": group_id, "title": title, "finding_ids": ids, "user": user, "changed": changed}
+
+    def rename_group(self, group_id: str, title: str | None) -> dict[str, Any]:
+        found = next((g for g in self.groups() if g["group_id"] == group_id), None)
+        if not found:
+            raise StateError(f"No group {group_id}")
+        title = (title or "").strip()[:200] or None
+        self._write("UPDATE incident_groups SET title = ?, updated = ? WHERE group_id = ?", (title, _now(), group_id))
+        return {**found, "title": title}
+
+    def delete_group(self, group_id: str) -> dict[str, Any]:
+        found = next((g for g in self.groups() if g["group_id"] == group_id), None)
+        if not found:
+            raise StateError(f"No group {group_id}")
+        self._write("DELETE FROM incident_groups WHERE group_id = ?", (group_id,))
+        return found
 
     # ------------------------------------------------------------------ closures
 

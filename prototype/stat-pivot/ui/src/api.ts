@@ -62,6 +62,13 @@ export const api = {
     call<{ decision_id: string; artefact: Record<string, unknown> | null; closure?: { incident_id: string } | null }>('POST',
       `/api/sessions/${encodeURIComponent(sessionId)}/decision`, { decision, rationale, rule, ai_draft: aiDraft }),
   rules: (includeRevoked: boolean) => call<Rule[]>('GET', `/api/rules?include_revoked=${includeRevoked}`),
+  groupFindings: (findingIds: string[], title: string | null) =>
+    call<{ group_id: string; incident_id: string; changed: string[]; replaced_incidents: string[] }>('POST', '/api/groups',
+      { finding_ids: findingIds, title }),
+  renameGroup: (groupId: string, title: string | null) =>
+    call<{ group_id: string; title: string | null }>('PATCH', `/api/groups/${encodeURIComponent(groupId)}`, { title }),
+  ungroup: (groupId: string) =>
+    call<{ group_id: string; finding_ids: string[]; incident_ids: string[] }>('DELETE', `/api/groups/${encodeURIComponent(groupId)}`),
   entityList: (kind: string | null, includeQuiet: boolean, q: string) =>
     call<{ entities: EntityRow[]; kinds: { kind: string; with_open: number }[] }>('GET',
       `/api/entity-views?include_quiet=${includeQuiet}&q=${encodeURIComponent(q)}${kind ? `&kind=${encodeURIComponent(kind)}` : ''}`),

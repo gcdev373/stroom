@@ -182,3 +182,14 @@ nav.top .muted { color: #9aa6b4; }
 .finding-line.closed, .finding-line.suppressed { opacity: 0.8; }
 .entity-group .group-why { margin: 0.15rem 0 0.3rem; }
 .entity-page .tier h3 .muted { font-weight: 400; margin-left: 0.5rem; }
+
+.group-bar { position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; gap: 0.5rem 0.9rem; align-items: center; margin: 0.4rem 0 0.8rem; padding: 0.5rem 0.8rem; background: #eaf1fb; border: 1px solid var(--accent); border-radius: 5px; }
+.group-bar.idle { background: transparent; border-color: var(--line); }
+.group-bar input:not([type=checkbox]) { width: 22rem; max-width: 100%; }
+.pick { margin-right: 0.5rem; vertical-align: middle; }
+.entity-group header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 0.4rem; }
+.entity-group .group-why { flex-basis: 100%; }
+.group-bar .group-move { flex-basis: 100%; color: #8a5a00; }
+
+.group-note { margin: -0.3rem 0 0.8rem; padding: 0.4rem 0.8rem; background: #f3f0fa; border-left: 3px solid #7a5fb8; border-radius: 0 4px 4px 0; }
+.group-note input { width: 22rem; max-width: 100%; }

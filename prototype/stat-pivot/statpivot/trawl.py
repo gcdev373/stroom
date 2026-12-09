@@ -598,7 +598,7 @@ class Trawler:
         findings = [dict(zip(names, row)) for row in cursor.fetchall()]
         for f in findings:
             f["bucket"] = str(f["bucket"])
-        incidents, by_finding = build_incidents(self.con, self.entity_map, findings)
+        incidents, by_finding = build_incidents(self.con, self.entity_map, findings, getattr(self, "groupings", None))
         self.incidents = incidents
         self.con.execute("CREATE OR REPLACE TABLE incidents (incident_id VARCHAR, rank INTEGER, category VARCHAR, "
                          "concern_score DOUBLE, concern_level INTEGER, headline VARCHAR, status VARCHAR, "
@@ -618,7 +618,8 @@ class Trawler:
     # ------------------------------------------------------------------ run
 
     def run(self, events_path: Path, out_dir: Path, rules: list[dict[str, Any]] | None = None,
-            new_normals: list[dict[str, Any]] | None = None) -> TrawlResult:
+            new_normals: list[dict[str, Any]] | None = None,
+            groupings: list[dict[str, Any]] | None = None) -> TrawlResult:
         """Run the whole trawl and write Parquet outputs plus a JSON report to ``out_dir``."""
         started = time.monotonic()
         self.load_events(events_path)
@@ -642,6 +643,7 @@ class Trawler:
         self.build_findings()
         self.apply_known_behaviours(rules or [])
         self.apply_new_normals(new_normals or [])
+        self.groupings = groupings or []
         self.build_incident_tables()
 
         out_dir.mkdir(parents=True, exist_ok=True)

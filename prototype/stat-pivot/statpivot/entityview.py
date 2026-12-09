@@ -183,6 +183,8 @@ class EntityViews:
                 "concern_level": incident["concern_level"] if incident else 0,
                 "category": incident["category"] if incident else None,
                 "size": incident["finding_count"] if incident else 1,
+                "grouped": ({k: incident["group"][k] for k in ("group_id", "title", "user")}
+                            if incident and incident.get("group") else None),
                 "findings": [], "tier": row["tier"]})
             group["findings"].append(row)
             group["tier"] = min(group["tier"], row["tier"], key=TIERS.index)

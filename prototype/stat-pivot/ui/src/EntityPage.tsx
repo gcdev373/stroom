@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
 import { KIND_ONE } from './Entities';
+import { GroupBar } from './GroupBar';
 import { findingSummary, findingTitle, when } from './format';
 import { ConcernBadge } from './Overview';
 import type { EntityFinding, EntityGroup, EntityView, Finding } from './types';
@@ -22,9 +23,13 @@ const TIER_NOTE = {
 const asFinding = (f: EntityFinding) => f as unknown as Finding;
 const linkOf = (f: EntityFinding) => (f.incident_id ? `#/incident/${f.incident_id}/finding/${f.finding_id}` : `#/finding/${f.finding_id}`);
 
-function FindingLine({ f, showWhy }: { f: EntityFinding; showWhy: boolean }) {
+interface Pick { picked: Set<string>; toggle: (ids: string[], on: boolean) => void }
+
+function FindingLine({ f, showWhy, pick }: { f: EntityFinding; showWhy: boolean; pick: Pick }) {
   return (
     <li className={`finding-line ${f.state} tier-${f.tier}`}>
+      <input type="checkbox" className="pick" aria-label={`Select ${findingTitle(asFinding(f))}`}
+        checked={pick.picked.has(f.finding_id)} onChange={(e) => pick.toggle([f.finding_id], e.target.checked)} />
       <a href={linkOf(f)}>{findingTitle(asFinding(f))}</a>
       <span className="muted small"> · {findingSummary(asFinding(f))}</span>
       {f.source_health === 'degraded' && <span className="badge degraded">partly unseen</span>}
@@ -34,18 +39,24 @@ function FindingLine({ f, showWhy }: { f: EntityFinding; showWhy: boolean }) {
   );
 }
 
-function Group({ g }: { g: EntityGroup }) {
+function Group({ g, pick }: { g: EntityGroup; pick: Pick }) {
+  const ids = g.findings.map((f) => f.finding_id);
+  const all = ids.every((id) => pick.picked.has(id)), some = ids.some((id) => pick.picked.has(id));
   return (
     <article className={`panel entity-group tier-${g.tier}`}>
       <header>
+        <input type="checkbox" className="pick" aria-label={`Select all ${g.findings.length} findings of this incident`}
+          checked={all} ref={(el) => { if (el) el.indeterminate = some && !all; }}
+          onChange={(e) => pick.toggle(ids, e.target.checked)} />
         <ConcernBadge level={g.concern_level || 1} />{' '}
         {g.incident_id ? <a href={`#/incident/${g.incident_id}`}><strong>{g.headline}</strong></a> : <strong>{g.headline}</strong>}
+        {g.grouped && <span className="badge source" title={`Grouped by ${g.grouped.user}`}>grouped</span>}
         <span className="muted small"> · {g.findings.length === g.size
           ? `${g.size} finding${g.size === 1 ? '' : 's'}`
           : `${g.findings.length} of its ${g.size} findings relate to this`}</span>
         {g.why && <p className="muted small group-why">Shown because {g.why}.</p>}
       </header>
-      <ul>{g.findings.map((f) => <FindingLine key={f.finding_id} f={f} showWhy={!g.why} />)}</ul>
+      <ul>{g.findings.map((f) => <FindingLine key={f.finding_id} f={f} showWhy={!g.why} pick={pick} />)}</ul>
     </article>
   );
 }
@@ -70,15 +81,30 @@ export function EntityPage({ node }: { node: string }) {
   const [view, setView] = useState<EntityView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [shown, setShown] = useState(20);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
   const split = node.indexOf(':');
   const kind = node.slice(0, split), name = node.slice(split + 1);
   useEffect(() => {
-    setView(null); setError(null); setShown(20);
+    setView(null); setError(null); setShown(20); setPicked(new Set());
     api.entityView(kind, name).then(setView).catch((e) => setError((e as Error).message));
   }, [kind, name]);
   if (error) return <p className="error-text" role="alert">{error}</p>;
   if (!view) return <p className="muted">Loading…</p>;
   const c = view.counts;
+  // Only the open findings about the entity or in its incidents can be ticked in bulk; context is ticked one at a time.
+  const bulk = view.groups.filter((g) => g.tier !== 'context').flatMap((g) => g.findings.map((f) => f.finding_id));
+  const toggle = (ids: string[], on: boolean) => setPicked((now) => {
+    const next = new Set(now);
+    ids.forEach((id) => (on ? next.add(id) : next.delete(id)));
+    return next;
+  });
+  const pick: Pick = { picked, toggle };
+  const firstTicked = view.groups.find((g) => g.findings.some((f) => picked.has(f.finding_id)));
+  // Ticked findings that an analyst has already grouped: grouping them again moves them, so say so before it happens.
+  const moving = view.groups.filter((g) => g.grouped).map((g) => ({
+    title: g.grouped!.title ?? g.headline, ticked: g.findings.filter((f) => picked.has(f.finding_id)).length,
+    of: g.size,
+  })).filter((m) => m.ticked > 0);
   const tiers = (['about', 'incident', 'context'] as const).filter((t) => view.groups.some((g) => g.tier === t));
   return (
     <section className="entity-page">
@@ -102,11 +128,16 @@ export function EntityPage({ node }: { node: string }) {
         </aside>
       )}
       <h2 className="section-title">Open now</h2>
+      {view.groups.length > 0 && (
+        <GroupBar picked={[...picked]} total={bulk.length} moving={moving}
+          nameHint={firstTicked?.headline ?? 'Name for the incident (optional)'}
+          onSelectAll={() => setPicked(new Set(bulk))} onClear={() => setPicked(new Set())} />
+      )}
       {view.groups.length === 0 && <p className="muted">Nothing is open about {view.name}.</p>}
       {tiers.filter((t) => t !== 'context').map((t) => (
         <div key={t} className={`tier tier-${t}`}>
           <h3>{TIER_NAME[t]} <span className="muted small">{TIER_NOTE[t]}</span></h3>
-          {view.groups.filter((g) => g.tier === t).map((g) => <Group key={g.incident_id ?? g.headline} g={g} />)}
+          {view.groups.filter((g) => g.tier === t).map((g) => <Group key={g.incident_id ?? g.headline} g={g} pick={pick} />)}
         </div>
       ))}
       {tiers.includes('context') && (
@@ -114,7 +145,7 @@ export function EntityPage({ node }: { node: string }) {
           <summary><strong>{TIER_NAME.context}</strong>{' '}
             <span className="muted small">{view.groups.filter((g) => g.tier === 'context').length} incident(s),
               {' '}{c.context} finding(s). {TIER_NOTE.context}</span></summary>
-          {view.groups.filter((g) => g.tier === 'context').map((g) => <Group key={g.incident_id ?? g.headline} g={g} />)}
+          {view.groups.filter((g) => g.tier === 'context').map((g) => <Group key={g.incident_id ?? g.headline} g={g} pick={pick} />)}
         </details>
       )}
       <h2 className="section-title">History, for context</h2>
