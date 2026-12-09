@@ -280,6 +280,38 @@ export interface EntityPage {
   incidents: { incident_id: string; headline: string; concern_level: number; category: string }[];
 }
 
+/** A finding as an entity page shows it: why it is related, what state it is in, and the incident and closure it has. */
+export interface EntityFinding {
+  finding_id: string; kind: Finding['kind']; grain: 'hour' | 'day'; entity_dim: string; entity: string; action: string;
+  measure: string; bucket: string; value: number; expected: number | null; score: number; status: string;
+  source_health: string; degraded_feeds: string | null; suppressed_by: string | null;
+  tier: 'about' | 'incident' | 'context'; why: string; state: 'open' | 'exceeded' | 'closed' | 'suppressed';
+  incident_id: string | null; incident_headline: string | null;
+  closure: { closure_id: string; decision: string; user: string; created: string; rationale: string | null;
+    summary: string | null; rule_id: string | null; active: boolean } | null;
+}
+
+export interface EntityGroup {
+  incident_id: string | null; headline: string; concern_level: number; category: string | null;
+  tier: 'about' | 'incident' | 'context'; findings: EntityFinding[];
+  /** How many findings the incident has in all (some may not relate to this entity), and the reason all shown share. */
+  size: number; why: string | null;
+}
+
+export interface EntityView {
+  kind: string; name: string; node: string;
+  counts: { open: number; about: number; incident: number; context: number; closed: number; suppressed: number };
+  groups: EntityGroup[]; history: EntityFinding[]; history_total: number;
+  rules: { rule_id: string; kind: string; reason: string | null; user: string; created: string }[];
+  notes: EntityNote[];
+  profile: { events: number | null; degree: number | null; first_seen: string | null; last_seen: string | null };
+}
+
+export interface EntityRow {
+  kind: string; name: string; node: string; open: number; incidents: number; closed: number; suppressed: number;
+  top_concern: number; top_score: number;
+}
+
 export interface EntityHit { kind: string; id: string; events: number; degree: number }
 
 export interface RuleDraft {
@@ -416,6 +448,8 @@ export interface IncidentView {
   gaps: GapView[];
   /** The finding whose chart is shown: the one the analyst clicked, or the incident's primary finding. */
   focus_finding_id: string;
+  /** The entities the incident involves, as kind:name, each linking to everything open about it. */
+  centres: string[];
   series: Series;
   findings: Finding[];
   auto_pivots: AutoPivot[];

@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from statpivot.autopivot import cache_key, run_auto_pivots
+from statpivot.graph import incident_centres
 from statpivot.service import NotFound, TriageService
 from statpivot.stages import stage_list
 from statpivot.triage import Tools
@@ -116,6 +117,7 @@ class IncidentService:
             "stages": stage_list(incident) if incident.get("chain") else None,
             "gaps": self.gaps(incident),
             "focus_finding_id": focus,
+            "centres": incident_centres(incident),           # what it involves: each a way in to everything open about it
             "series": self.store.series_for_finding(finding),
             "findings": [m for m in members if m],
             "auto_pivots": self.auto_pivots(incident),

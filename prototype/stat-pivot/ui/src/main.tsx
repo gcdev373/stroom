@@ -10,6 +10,8 @@ import { GraphPage } from './GraphPage';
 import { NewSystemPage, NewSystems } from './NewSystems';
 import { FindingsList, Rules, SourceHealth } from './Views';
 import { RulePage } from './RulePage';
+import { EntityList } from './Entities';
+import { EntityPage } from './EntityPage';
 import './styles.css';
 
 function SignIn({ onDone }: { onDone: () => void }) {
@@ -42,6 +44,7 @@ function App() {
         <a href="#/" className={['overview', 'category', 'incident'].includes(route.name) ? 'active' : ''}>Overview</a>
         <a href="#/findings" className={route.name === 'findings' || route.name === 'finding' ? 'active' : ''}>All findings</a>
         <a href="#/health" className={route.name === 'health' ? 'active' : ''}>Source health</a>
+        <a href="#/entities" className={route.name === 'entities' || route.name === 'entity' ? 'active' : ''}>Entities</a>
         <a href="#/graph" className={route.name === 'graph' ? 'active' : ''}>Graph</a>
         <a href="#/closed" className={route.name === 'closed' ? 'active' : ''}>Closed</a>
         <a href="#/new-systems" className={route.name === 'new-systems' || route.name === 'new-system' ? 'active' : ''}>New systems</a>
@@ -65,6 +68,8 @@ function App() {
         {route.name === 'new-system' && <NewSystemPage system={route.system} />}
         {route.name === 'rules' && <Rules />}
         {route.name === 'rule' && <RulePage ruleId={route.ruleId} />}
+        {route.name === 'entities' && <EntityList kind={route.kind} />}
+        {route.name === 'entity' && <EntityPage node={route.node} />}
       </div>
     </>
   );

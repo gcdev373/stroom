@@ -29,7 +29,7 @@ Nothing here is wired into the Gradle build.
 cd prototype/stat-pivot
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m statpivot build          # entity map + 6 weeks of synthetic events + trawl (~10 s)
-.venv/bin/python -m pytest -q                # 194 tests, ~8 min
+.venv/bin/python -m pytest -q                # 203 tests, ~8 min
 
 (cd ui && npm ci && npm run build)            # builds ui/dist, served by the backend
 .venv/bin/python -m statpivot serve           # http://127.0.0.1:8765 (loopback only by default)
@@ -294,6 +294,24 @@ happened in working hours; if it happened outside them the observed hours are pr
 it; servers and applications default to any time. Benign "known behaviour" rules drafted for a user get the same
 default. A preview shows what the rule would have covered over the previous four weeks, and on how many days it
 would have been exceeded.
+
+**Entity views** (`#/entities`, `#/entity/<kind>:<name>`; `statpivot/entityview.py`). The list shows every user,
+machine, application, feed, server and department ordered by how many open findings relate to it (then highest concern),
+with tabs per kind, a name search and an "include those with nothing open" switch. An entity's page shows what is open
+about it, then the history (what was closed, by whom, why, and which rule) below. A finding is related to an entity in
+one of three ways, and the page says which and why:
+
+* **about it**: the finding's own subject is the entity;
+* **in an incident that involves it**: the finding sits in an incident whose centres include the entity (the machines and
+  accounts of an attack chain, the user and application of a spike), whatever the finding's own subject is;
+* **context**: it merely touches the entity (its feed was silent or late when the finding happened, or another finding
+  sits on an application the entity's incident touches). Context is shown dimmed in a collapsed section, is never counted
+  as "open" for the entity and never pre-selected for anything.
+
+Being *related* is deliberately not the same as being *grouped*: seeing a finding for context does not pull it into the
+incident. The incident page lists what it involves ("Involves: ...") and each is a way in to the entity's page; so do the
+graph's side panel ("Its findings") and the rule page. Grouping findings into one incident, and a decision over a
+selection of them with the rest left open, are the next steps.
 
 **Known behaviours have pages.** Every rule is a page (`#/rules/<id>`, `GET /api/rules/{id}`) with its summary in words,
 the analyst's reason, what it is about (linked to the graph), the incident it was recorded from and its history. The

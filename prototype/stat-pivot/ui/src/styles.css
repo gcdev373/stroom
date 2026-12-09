@@ -166,3 +166,19 @@ nav.top .muted { color: #9aa6b4; }
 .decision .recording .when-days, .decision .recording .when-hours { margin: 0.35rem 0; }
 .decision .recording input[type='number'] { width: 4rem; }
 .decision .warn { color: #8a5a00; }
+
+/* Entity views */
+.entity-list .tabs { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; margin: 0.6rem 0; border-bottom: 1px solid var(--line); }
+.entity-list .tabs a { padding: 0.3rem 0.2rem; text-decoration: none; }
+.entity-list .tabs a.active { border-bottom: 2px solid var(--accent); font-weight: 600; }
+.entities { width: 100%; border-collapse: collapse; }
+.entities th, .entities td { text-align: left; padding: 0.35rem 0.6rem; border-bottom: 1px solid var(--line); }
+.entity-page .tier { margin: 0.4rem 0 1rem; }
+.entity-page .tier h3 { margin: 0.6rem 0 0.3rem; }
+.entity-page .tier-context { opacity: 0.85; }
+.entity-page .tier-context .entity-group { border-style: dashed; }
+.entity-group ul, .entity-page .history { list-style: none; margin: 0.3rem 0 0; padding: 0; }
+.finding-line { padding: 0.3rem 0; border-top: 1px solid #eef1f5; }
+.finding-line.closed, .finding-line.suppressed { opacity: 0.8; }
+.entity-group .group-why { margin: 0.15rem 0 0.3rem; }
+.entity-page .tier h3 .muted { font-weight: 400; margin-left: 0.5rem; }

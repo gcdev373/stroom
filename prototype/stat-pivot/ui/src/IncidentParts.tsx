@@ -5,7 +5,7 @@ import { ConcernBadge } from './Overview';
 import { num, when } from './format';
 import type { AutoPivot, Incident } from './types';
 
-export function Story({ incident }: { incident: Incident }) {
+export function Story({ incident, centres = [] }: { incident: Incident; centres?: string[] }) {
   return (
     <section className="panel story">
       <div className="story-head">
@@ -17,6 +17,13 @@ export function Story({ incident }: { incident: Incident }) {
       </div>
       <h1 className="story-headline">{incident.headline}</h1>
       <ul className="facts">{incident.facts.map((f, i) => <li key={i}>{f}</li>)}</ul>
+      {centres.length > 0 && (
+        <p className="small involves">Involves:{' '}
+          {centres.map((n, i) => (
+            <span key={n}>{i > 0 ? ', ' : ''}<a href={`#/entity/${encodeURIComponent(n)}`}
+              title="Everything open about it">{n.slice(n.indexOf(':') + 1)}</a></span>))}
+          <span className="muted"> (open one to see everything else open about it)</span></p>
+      )}
     </section>
   );
 }

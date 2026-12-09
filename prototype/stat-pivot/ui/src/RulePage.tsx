@@ -42,8 +42,8 @@ export function RulePage({ ruleId }: { ruleId: string }) {
         <h2>What it is about</h2>
         <ul>
           {(rule.nodes ?? []).map((n) => (
-            <li key={n}><a href={`#/graph/${encodeURIComponent(n)}`} title="Show it in the graph">{n.split(':').slice(1).join(':')}</a>
-              {' '}<span className="muted small">{n.split(':')[0]}</span></li>
+            <li key={n}><a href={`#/entity/${encodeURIComponent(n)}`} title="Its findings">{n.split(':').slice(1).join(':')}</a>
+              {' '}<span className="muted small">{n.split(':')[0]} · <a href={`#/graph/${encodeURIComponent(n)}`}>graph</a></span></li>
           ))}
         </ul>
         {rule.incident_id && <p><a href={`#/incident/${rule.incident_id}`}>The incident it was recorded from</a></p>}

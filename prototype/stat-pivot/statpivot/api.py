@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from statpivot.config import PROTOTYPE_ROOT, AppConfig, load_config
 from statpivot.ontology import EntityMap, load_entity_map
 from statpivot.pivot import PivotError
+from statpivot.entityview import EntityViews
 from statpivot.incident_service import IncidentService
 from statpivot.service import NotFound, TriageService
 from statpivot.state import StateError
@@ -244,6 +245,22 @@ def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = N
 
         incident_id = service.store.incident_id_for_finding(rule["finding_id"]) if rule.get("finding_id") else None
         return {**rule, "nodes": rule_nodes(rule), "summary": describe_artefact(rule), "incident_id": incident_id}
+
+    entity_views = EntityViews(service.store, service.state)
+
+    @app.get("/api/entity-views")
+    def entity_list(kind: str | None = None, q: str = "", include_quiet: bool = False, limit: int = 100) -> dict[str, Any]:
+        """Entities ordered by how many open findings relate to them, with the kinds for the tabs."""
+        return {"entities": entity_views.entity_list(kind, include_quiet, q, min(max(limit, 1), 500)),
+                "kinds": entity_views.kinds()}
+
+    @app.get("/api/entity-views/{kind}/{name:path}")
+    def entity_page(kind: str, name: str) -> dict[str, Any]:
+        """One entity: its open findings in three tiers (about it, in an incident involving it, context), then history."""
+        found = entity_views.page(kind, name)
+        if not found:
+            raise NotFound(f"No {kind} named {name}")
+        return found
 
     @app.get("/api/entities/{kind}/{name:path}")
     def entity(kind: str, name: str) -> dict[str, Any]:

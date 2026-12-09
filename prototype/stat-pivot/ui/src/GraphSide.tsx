@@ -38,7 +38,8 @@ export function GraphSide({ node, onCentre, onExpand }: {
             {node.first_seen ? ` · first seen ${when(node.first_seen)}` : ''}</p>}
           <p>
             {onExpand && <button onClick={() => onExpand(node.id)}>{node.expanded ? 'Hide its neighbours' : 'Show its neighbours'}</button>}{' '}
-            <button className="secondary" onClick={() => onCentre(node.id)}>Centre on this</button>
+            <button className="secondary" onClick={() => onCentre(node.id)}>Centre on this</button>{' '}
+            <a href={`#/entity/${encodeURIComponent(node.id)}`}>Its findings →</a>
           </p>
           {node.open_incidents > 0 && <p><span className="badge degraded">{node.open_incidents} open incident{node.open_incidents === 1 ? '' : 's'}</span></p>}
           {(page?.rules?.length ?? 0) > 0 && (

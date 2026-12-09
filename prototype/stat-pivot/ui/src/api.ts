@@ -1,5 +1,5 @@
 // Thin client for the backend API. The analyst's name is sent with every request (prototype identity).
-import type { AssessmentStatus, Finding, HealthPeriod, ClosedIncident, EntityHit, StageView, EntityPage, Graph, Incident, IncidentView, NewNormalEvaluation, NewNormalOptions, NewSystem, OutcomeExplained, Ontology, Overview, PivotSpec, Rule, RuleDetail, RuleDraft, SessionView, StepEntry } from './types';
+import type { AssessmentStatus, Finding, HealthPeriod, ClosedIncident, EntityHit, EntityRow, EntityView, StageView, EntityPage, Graph, Incident, IncidentView, NewNormalEvaluation, NewNormalOptions, NewSystem, OutcomeExplained, Ontology, Overview, PivotSpec, Rule, RuleDetail, RuleDraft, SessionView, StepEntry } from './types';
 
 const USER_KEY = 'statpivot.user';
 
@@ -62,6 +62,11 @@ export const api = {
     call<{ decision_id: string; artefact: Record<string, unknown> | null; closure?: { incident_id: string } | null }>('POST',
       `/api/sessions/${encodeURIComponent(sessionId)}/decision`, { decision, rationale, rule, ai_draft: aiDraft }),
   rules: (includeRevoked: boolean) => call<Rule[]>('GET', `/api/rules?include_revoked=${includeRevoked}`),
+  entityList: (kind: string | null, includeQuiet: boolean, q: string) =>
+    call<{ entities: EntityRow[]; kinds: { kind: string; with_open: number }[] }>('GET',
+      `/api/entity-views?include_quiet=${includeQuiet}&q=${encodeURIComponent(q)}${kind ? `&kind=${encodeURIComponent(kind)}` : ''}`),
+  entityView: (kind: string, name: string) =>
+    call<EntityView>('GET', `/api/entity-views/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`),
   rule: (ruleId: string) => call<RuleDetail>('GET', `/api/rules/${encodeURIComponent(ruleId)}`),
   revoke: (ruleId: string, reason: string) => call<Rule>('POST', `/api/rules/${encodeURIComponent(ruleId)}/revoke`, { reason }),
   /** ``quick`` returns the options at once with a rule-based recommendation; without it the engine is asked too. */
