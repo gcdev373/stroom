@@ -29,7 +29,7 @@ Nothing here is wired into the Gradle build.
 cd prototype/stat-pivot
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python -m statpivot build          # entity map + 6 weeks of synthetic events + trawl (~10 s)
-.venv/bin/python -m pytest -q                # 217 tests, ~10 min
+.venv/bin/python -m pytest -q                # 235 tests, ~10 min
 
 (cd ui && npm ci && npm run build)            # builds ui/dist, served by the backend
 .venv/bin/python -m statpivot serve           # http://127.0.0.1:8765 (loopback only by default)
@@ -351,6 +351,25 @@ without grouping, or both.
   source-quality note on the ticked feed; neither closes anything.
 * A closed finding cannot be selected (revoke the rule that closed it first).
 
+**An incident is its core plus earlier activity** (`statpivot/background.py`). The grouping rule "the same person doing
+the same kind of thing, however far apart" is useful (u0117's overnight bulk export is far more worrying beside the seven
+earlier hours in which they exported things nobody had exported before) but it used to make the incident's time range and
+headline disagree. Now an incident is still one incident, in two parts:
+
+* the **core** is the event itself: the primary finding and everything within the grouping gap of it. The headline, the time
+  range and the finding count describe the core;
+* the **earlier activity** is what joined only through the same-person rule, further away. It is gathered into **activity
+  groups** of the same kind of thing ("u0117 has a history of exporting things nobody has exported before: 7 findings, 2 to
+  11 Nov"), shown on the incident page and, indented beneath the incident, on the entity page, newest first.
+
+Each group has **one tick that adds it to the incident**. Unticked (the default), a decision on the incident closes the
+core only and the history stays open and visible. Ticked, the decision covers the core and the group together, worked out
+from their combined activity (the same machinery as dealing with a selection), and unticking takes it back. Which findings
+are *in* the incident does not change, so incident ids and closures are untouched; what is ticked is kept by finding id, so
+it survives a re-trawl. API: `POST /api/incidents/{id}/background` `{group, include}`. On the entity page an incident's own
+findings sit at the margin, the rest of the event is indented under "Also part of this incident", each line starts with its
+date, and the reason a finding is shown is said once per group (or only for context) rather than on every line.
+
 **Known behaviours have pages.** Every rule is a page (`#/rules/<id>`, `GET /api/rules/{id}`) with its summary in words,
 the analyst's reason, what it is about (linked to the graph), the incident it was recorded from and its history. The
 Rules table, the Closed view and the graph all link to it. Resting the pointer on a node with a green dashed ring lists
@@ -374,6 +393,27 @@ kinds are interleaved so the few important neighbours are not crowded out by tho
 fold into "2,261 users", and the total is capped at 60 (150 at most). What was left out is reported. Open from an
 incident ("See who and what is connected"), from a search, or by clicking a node. Findings still say `host` and
 `address`; the graph maps them onto its own kinds (`FINDING_KIND`) rather than renaming them.
+
+## Resetting the system
+
+`python -m statpivot reset` puts the system back to a known state and asks before deciding anything. It shows what is
+there now (decisions, rules, closures, notes, groupings, trails; the size of the data and the model audit log), then asks:
+
+* what to do with **what analysts recorded**: keep it, forget only the evidence trails, or delete everything (decisions,
+  rules, closures, notes, groupings). Deleting needs you to type `reset`; `--yes` cannot supply that. A dated backup of the
+  state database (`state-backup-YYYYMMDD-HHMMSS.sqlite`, next to it) is kept unless you say not to;
+* whether to **regenerate the synthetic events** (a new world: every finding id changes, so a kept record would refer to
+  findings that no longer exist; the script says so);
+* whether to **delete the model audit log**, only if there is one;
+
+and always **re-trawls afterwards** (`--no-retrawl` to skip, with a warning), because decisions, rules and groupings are
+applied while the trawl builds `data/`: deleting the state without re-trawling leaves incidents grouped by groups that no
+longer exist. It warns if something is listening on the app's port (the state file is open while it runs).
+
+Everything it asks can be given as a flag, so it can be scripted: `--state keep|trails|clear`, `--[no-]regenerate`,
+`--[no-]audit`, `--seed N`, `--no-backup`, `--no-retrawl`, `--yes` (take the default of every question), `--dry-run` (say
+what would happen and do nothing). "Re-trawl now" in the app and the script share one function (`statpivot/retrawl.py`), so
+they cannot disagree about what a trawl takes in.
 
 ## Loading the same data into Stroom
 

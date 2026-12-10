@@ -13,7 +13,7 @@ export function Story({ incident, centres = [], closed = 0 }: { incident: Incide
         <span className={`category-tag ${incident.category}`}>{incident.category.replace('_', ' ')}</span>
         {incident.secondary_categories.map((c) => <span key={c} className="badge">{c.replace('_', ' ')}</span>)}
         {incident.source_degraded && <span className="badge degraded" title="Part of this depends on a feed we could not fully see">partly unseen</span>}
-        <span className="muted small">{incident.finding_count} finding{incident.finding_count === 1 ? '' : 's'} · {when(incident.start)} – {when(incident.end)}</span>
+        <span className="muted small">{(incident.core_finding_ids ?? []).length || incident.finding_count} finding{((incident.core_finding_ids ?? []).length || incident.finding_count) === 1 ? '' : 's'} · {when(incident.start)} – {when(incident.end)}</span>
       </div>
       <h1 className="story-headline">{incident.headline}</h1>
       {closed > 0 && (

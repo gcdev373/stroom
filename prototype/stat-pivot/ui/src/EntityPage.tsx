@@ -8,7 +8,7 @@ import { go } from './router';
 import { rememberSelection } from './SelectionPage';
 import { findingSummary, findingTitle, when } from './format';
 import { ConcernBadge } from './Overview';
-import type { EntityFinding, EntityGroup, EntityView, Finding } from './types';
+import type { BackgroundGroup, EntityFinding, EntityGroup, EntityView, Finding } from './types';
 
 // Headings describe the incident (the unit you act on): it is "about" the entity when one of its findings is, and
 // "involves" it when the entity only comes in through the incident (a machine in an attack, say).
@@ -27,23 +27,53 @@ const linkOf = (f: EntityFinding) => (f.incident_id ? `#/incident/${f.incident_i
 
 interface Pick { picked: Set<string>; toggle: (ids: string[], on: boolean) => void }
 
-function FindingLine({ f, showWhy, pick }: { f: EntityFinding; showWhy: boolean; pick: Pick }) {
+function FindingLine({ f, pick, indent }: { f: EntityFinding; pick: Pick; indent: boolean }) {
   return (
-    <li className={`finding-line ${f.state} tier-${f.tier}`}>
+    <li className={`finding-line ${f.state} ${indent ? 'indented' : ''}`}>
       <input type="checkbox" className="pick" aria-label={`Select ${findingTitle(asFinding(f))}`}
         checked={pick.picked.has(f.finding_id)} onChange={(e) => pick.toggle([f.finding_id], e.target.checked)} />
+      <span className="when-col">{when(f.bucket)}</span>
       <a href={linkOf(f)}>{findingTitle(asFinding(f))}</a>
       <span className="muted small"> · {findingSummary(asFinding(f))}</span>
       {f.source_health === 'degraded' && <span className="badge degraded">partly unseen</span>}
       {f.state === 'exceeded' && <span className="badge exceeded">beat a rule</span>}
-      {showWhy && <><br /><span className="muted small">Shown because {f.why}.</span></>}
     </li>
   );
 }
 
-function Group({ g, pick }: { g: EntityGroup; pick: Pick }) {
+/** Earlier activity by the same person: not part of the incident until the one tick adds the whole group. */
+function BackgroundBlock({ b, incidentId, onChanged }: { b: BackgroundGroup; incidentId: string; onChanged: () => Promise<void> }) {
+  const [want, setWant] = useState<boolean | null>(null);       // what the analyst just chose, until the server agrees
+  const [open, setOpen] = useState(false);
+  const added = want ?? b.added;
+  const flip = async (on: boolean) => {
+    setWant(on);
+    try { await api.setBackground(incidentId, b.key, on); await onChanged(); } finally { setWant(null); }
+  };
+  const day = (iso: string) => when(iso).split(',').slice(0, 2).join(',');
+  return (
+    <div className={`background ${added ? 'added' : ''}`}>
+      <label>
+        <input type="checkbox" checked={added} disabled={want !== null} onChange={(e) => void flip(e.target.checked)} />
+        <strong>{b.label}</strong>
+        <span className="muted small"> · {b.open} finding{b.open === 1 ? '' : 's'}, {day(b.first)} to {day(b.last)}</span>
+      </label>
+      <p className="muted small">{added ? 'Part of this incident: a decision on it covers these too.'
+        : 'Not part of this incident. Tick to add all of these to it.'}{' '}
+        <button type="button" className="link" onClick={() => setOpen(!open)}>{open ? 'hide' : 'show'} the findings</button></p>
+      {open && <ul>{b.findings.map((f) => (
+        <li key={f.finding_id} className="finding-line"><span className="when-col">{when(f.bucket)}</span>
+          <a href={linkOf(f)}>{findingTitle(asFinding(f))}</a>
+          <span className="muted small"> · {findingSummary(asFinding(f))}</span></li>))}</ul>}
+    </div>
+  );
+}
+
+function Group({ g, pick, onChanged }: { g: EntityGroup; pick: Pick; onChanged: () => Promise<void> }) {
   const ids = g.findings.map((f) => f.finding_id);
   const all = ids.every((id) => pick.picked.has(id)), some = ids.some((id) => pick.picked.has(id));
+  const about = g.findings.filter((f) => f.tier === 'about');
+  const rest = g.findings.filter((f) => f.tier !== 'about');
   return (
     <article className={`panel entity-group tier-${g.tier}`}>
       <header>
@@ -53,12 +83,22 @@ function Group({ g, pick }: { g: EntityGroup; pick: Pick }) {
         <ConcernBadge level={g.concern_level || 1} />{' '}
         {g.incident_id ? <a href={`#/incident/${g.incident_id}`}><strong>{g.headline}</strong></a> : <strong>{g.headline}</strong>}
         {g.grouped && <span className="badge source" title={`Grouped by ${g.grouped.user}`}>grouped</span>}
-        <span className="muted small"> · {g.findings.length === g.size
-          ? `${g.size} finding${g.size === 1 ? '' : 's'}`
-          : `${g.findings.length} of its ${g.size} findings relate to this`}</span>
-        {g.why && <p className="muted small group-why">Shown because {g.why}.</p>}
+        <span className="muted small"> · {g.findings.length} finding{g.findings.length === 1 ? '' : 's'}</span>
+        {g.why && g.tier === 'context' && <p className="muted small group-why">Shown because {g.why}.</p>}
       </header>
-      <ul>{g.findings.map((f) => <FindingLine key={f.finding_id} f={f} showWhy={!g.why} pick={pick} />)}</ul>
+      {about.length > 0 && <ul>{about.map((f) => <FindingLine key={f.finding_id} f={f} pick={pick} indent={false} />)}</ul>}
+      {rest.length > 0 && (
+        <>
+          {about.length > 0 && <p className="muted small indent-note">Also part of this incident:</p>}
+          <ul>{rest.map((f) => <FindingLine key={f.finding_id} f={f} pick={pick} indent={about.length > 0} />)}</ul>
+        </>
+      )}
+      {g.incident_id && g.background.length > 0 && (
+        <div className="background-list">
+          <p className="small"><strong>Earlier activity</strong> <span className="muted">by the same person, for context</span></p>
+          {g.background.map((b) => <BackgroundBlock key={b.key} b={b} incidentId={g.incident_id!} onChanged={onChanged} />)}
+        </div>
+      )}
     </article>
   );
 }
@@ -90,6 +130,8 @@ export function EntityPage({ node }: { node: string }) {
     setView(null); setError(null); setShown(20); setPicked(new Set());
     api.entityView(kind, name).then(setView).catch((e) => setError((e as Error).message));
   }, [kind, name]);
+  // After adding or taking back earlier activity: refresh in place, keeping what is ticked.
+  const reload = () => api.entityView(kind, name).then(setView).catch((e) => setError((e as Error).message));
   if (error) return <p className="error-text" role="alert">{error}</p>;
   if (!view) return <p className="muted">Loading…</p>;
   const c = view.counts;
@@ -113,7 +155,8 @@ export function EntityPage({ node }: { node: string }) {
       <a href="#/entities" className="link">← Entities</a>
       <h1>{view.name} <span className="muted small">{KIND_ONE[view.kind] ?? view.kind}</span></h1>
       <p className="muted">
-        <strong>{c.open}</strong> open ({c.about} about it, {c.incident} in incidents that involve it)
+        <strong>{c.open}</strong> open ({c.about} about it, {c.incident} elsewhere in those incidents
+        {c.earlier > 0 && <>, {c.earlier} earlier activity by the same person</>})
         {c.context > 0 && <> · {c.context} more nearby, for context</>} · {c.closed} closed{c.suppressed ? ` · ${c.suppressed} covered by rules` : ''}
         {view.profile.events ? ` · ${view.profile.events.toLocaleString()} events` : ''}
         {' · '}<a href={`#/graph/${encodeURIComponent(view.node)}`}>Show it in the graph</a></p>
@@ -140,7 +183,7 @@ export function EntityPage({ node }: { node: string }) {
       {tiers.filter((t) => t !== 'context').map((t) => (
         <div key={t} className={`tier tier-${t}`}>
           <h3>{TIER_NAME[t]} <span className="muted small">{TIER_NOTE[t]}</span></h3>
-          {view.groups.filter((g) => g.tier === t).map((g) => <Group key={g.incident_id ?? g.headline} g={g} pick={pick} />)}
+          {view.groups.filter((g) => g.tier === t).map((g) => <Group key={g.incident_id ?? g.headline} g={g} pick={pick} onChanged={reload} />)}
         </div>
       ))}
       {tiers.includes('context') && (
@@ -148,7 +191,7 @@ export function EntityPage({ node }: { node: string }) {
           <summary><strong>{TIER_NAME.context}</strong>{' '}
             <span className="muted small">{view.groups.filter((g) => g.tier === 'context').length} incident(s),
               {' '}{c.context} finding(s). {TIER_NOTE.context}</span></summary>
-          {view.groups.filter((g) => g.tier === 'context').map((g) => <Group key={g.incident_id ?? g.headline} g={g} pick={pick} />)}
+          {view.groups.filter((g) => g.tier === 'context').map((g) => <Group key={g.incident_id ?? g.headline} g={g} pick={pick} onChanged={reload} />)}
         </details>
       )}
       <h2 className="section-title">History, for context</h2>

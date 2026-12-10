@@ -197,3 +197,17 @@ nav.top .muted { color: #9aa6b4; }
 .selection-list li { padding: 0.2rem 0; border-top: 1px solid #eef1f5; }
 .leaves-open { margin: 0.5rem 0 0; padding: 0.45rem 0.7rem; background: #fff8e6; border-left: 3px solid #c98a00; }
 .part-closed { margin: 0.3rem 0; padding: 0.35rem 0.7rem; background: #eef6ee; border-left: 3px solid #3a9a5a; }
+
+/* Entity page: an incident's own findings at the margin, the rest of it indented, earlier activity set apart */
+.finding-line .when-col { display: inline-block; min-width: 8.5rem; margin-right: 0.5rem; color: var(--muted); font-size: 0.85rem; }
+.finding-line.indented { margin-left: 1.6rem; border-left: 2px solid #dfe6ef; padding-left: 0.6rem; }
+.entity-group .indent-note { margin: 0.4rem 0 0 0.3rem; }
+.background-list { margin-top: 0.8rem; padding-top: 0.5rem; border-top: 1px dashed var(--line); }
+.background { margin: 0.4rem 0; padding: 0.4rem 0.7rem; border: 1px dashed var(--line); border-radius: 5px; background: #fafbfd; }
+.background.added { border-style: solid; border-color: var(--accent); background: #f1f6fd; }
+.background label { display: flex; gap: 0.5rem; align-items: baseline; cursor: pointer; }
+.background p { margin: 0.2rem 0 0 1.6rem; }
+.background ul { list-style: none; margin: 0.3rem 0 0 1.6rem; padding: 0; }
+
+.earlier { margin: 0.6rem 0; }
+.earlier h3 .muted { font-weight: 400; margin-left: 0.5rem; }

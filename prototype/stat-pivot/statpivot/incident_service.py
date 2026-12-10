@@ -22,6 +22,7 @@ from typing import Any
 from statpivot.autopivot import cache_key, run_auto_pivots
 from statpivot.graph import incident_centres
 from statpivot.service import NotFound, TriageService
+from statpivot.state import StateError
 from statpivot.stages import stage_list
 from statpivot.triage import Tools
 
@@ -102,6 +103,34 @@ class IncidentService:
             raise NotFound(f"No finding {finding_id}")
         return incident_id
 
+    def background_view(self, incident: dict[str, Any]) -> list[dict[str, Any]]:
+        """The incident's background activity groups, each with whether the analyst has added it and the findings in it
+        (sorted by time, with what they are and whether they are closed)."""
+        added, closed = self.triage.state.added_background(), self.store.closed_ids()
+        out = []
+        for group in incident.get("background") or []:
+            findings = [self.store.get_finding(f) for f in group["finding_ids"]]
+            out.append({**{k: group[k] for k in ("key", "label", "count", "first", "last", "kind", "measure", "action")},
+                        "added": all(f in added for f in group["finding_ids"]),
+                        "closed": sum(1 for f in group["finding_ids"] if f in closed),
+                        "findings": [{k: f[k] for k in ("finding_id", "kind", "grain", "entity_dim", "entity", "action",
+                                                        "measure", "bucket", "value", "expected", "source_health")}
+                                     for f in findings if f]})
+        return out
+
+    def set_background(self, incident_id: str, group_key: str, include: bool, user: str) -> dict[str, Any]:
+        """Add a background group to the incident (so a decision on it covers the group too) or take it back."""
+        incident = self.incident_or_404(incident_id)
+        group = next((g for g in incident.get("background") or [] if g["key"] == group_key), None)
+        if group is None:
+            raise NotFound(f"No background group {group_key} in this incident")
+        closed = [f for f in group["finding_ids"] if f in self.store.closed_ids()]
+        if include and closed:
+            raise StateError(f"{len(closed)} of these findings are already closed; they cannot be added")
+        self.triage.state.set_background(group["finding_ids"], group_key, include, user)
+        return {"incident_id": incident_id, "group": group_key, "added": include,
+                "covers": self.incident_or_404(incident_id)["effective_finding_ids"]}
+
     def view(self, incident_id: str, finding_id: str | None = None) -> dict[str, Any]:
         """Everything the page needs to render at once, with no model call.
 
@@ -118,6 +147,7 @@ class IncidentService:
             "gaps": self.gaps(incident),
             "focus_finding_id": focus,
             "closed_finding_ids": sorted(set(incident["finding_ids"]) & self.store.closed_ids()),
+            "background": self.background_view(incident),
             "centres": incident_centres(incident),           # what it involves: each a way in to everything open about it
             "series": self.store.series_for_finding(finding),
             "findings": [m for m in members if m],
@@ -187,7 +217,12 @@ class IncidentService:
         """
         incident = self.incident_or_404(incident_id)
         focus = finding_id if finding_id in incident["finding_ids"] else incident["primary_finding_id"]
-        view = self.triage.open_session(focus, user, assess=False)
+        covers = incident["effective_finding_ids"]
+        if len(covers) > 1 and set(covers) != set(incident.get("core_finding_ids") or covers):
+            # Background has been added: the decision is over the core plus those groups, from their combined activity.
+            view = self.triage.open_selection(covers, user)
+        else:
+            view = self.triage.open_session(focus, user, assess=False)
         session = self.triage.session_or_404(view["session_id"])
         for pivot in self.auto_pivots(incident):
             if pivot["error"]:

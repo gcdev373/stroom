@@ -56,6 +56,7 @@ class TriageService:
         self.store.rules_provider = self.state.rules_by_node
         self.store.notes_provider = self.state.notes_by_node
         self.store.groups_provider = self.state.groups
+        self.store.added_provider = self.state.added_background
         if engine is not None:
             self.engine = engine
         elif config.llm.enabled:
@@ -358,7 +359,9 @@ class TriageService:
         finding_ids = incident["finding_ids"] if incident else [session.finding["finding_id"]]
         if session.selection:                    # a selection closes exactly what was chosen: the rest stays open
             finding_ids = [f["finding_id"] for f in session.selection]
-        else:                                    # the whole incident: whatever an earlier decision has not closed
+        else:                                    # the incident: its core and any background added; not the rest
+            if incident:
+                finding_ids = incident["effective_finding_ids"]
             finding_ids = [f for f in finding_ids if f not in self.store.closed_ids()] or finding_ids
         artefact = outcome.get("artefact") or {}
         summary = describe_artefact(artefact)
@@ -410,13 +413,9 @@ class TriageService:
 
     def retrawl(self) -> dict[str, Any]:
         """Re-run the trawler with the current rules and exclusions, then reload the store."""
-        from statpivot.trawl import Trawler, exclusions_from_rules
+        from statpivot.retrawl import run_trawl
 
-        known, exclusions = self.state.trawl_inputs()
-        result = Trawler(self.entity_map, exclusions=exclusions_from_rules(exclusions),
-                         system_live=self.state.live_systems()).run(
-            self.config.data_dir / "events.parquet", self.config.data_dir, rules=known,
-            new_normals=self.state.new_normal_rules(), groupings=self.state.groups())
+        result = run_trawl(self.config, self.entity_map, self.state)
         self.store.reload()
         return result.report
 

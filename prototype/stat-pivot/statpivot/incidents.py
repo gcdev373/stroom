@@ -24,6 +24,7 @@ from statpivot.chain import NET_KINDS, chain_concern, chain_headline, chain_keys
 from statpivot.contrib import enrich_finding
 from statpivot.healthdetect import EVENT_HEALTH_KINDS
 from statpivot.healthstory import feed_periods, health_headline, health_summary, period_story
+from statpivot.background import background_groups, core_ids
 from statpivot.ontology import EntityMap
 
 GROUP_GAP = timedelta(hours=6)       # findings further apart than this are not the same incident
@@ -360,8 +361,12 @@ def build_incidents(con: duckdb.DuckDBPyConnection, entity_map: EntityMap, findi
         member_enrich = [enrich[i] for i in indexes]
         p = choose_primary(members, member_enrich)
         primary, e = members[p], member_enrich[p]
-        start = min(finding_window(m)[0] for m in members)
-        end = max(finding_window(m)[1] for m in members)
+        # The event itself is the core (see statpivot.background); findings far from it that are here only through the
+        # actor rule are background. The time range and the story describe the core.
+        core = set(core_ids(members, primary["finding_id"])) if not group_at.get(indexes[0]) else {m["finding_id"] for m in members}
+        core_members = [m for m in members if m["finding_id"] in core]
+        start = min(finding_window(m)[0] for m in core_members)
+        end = max(finding_window(m)[1] for m in core_members)
         # Systems the incident is about: the systems named by its findings, or (for an actor) the ones they used.
         # A broad finding's contributors use many systems, which says nothing about where the change happened.
         named = {m["entity"] for m in members if m["entity_dim"] == "system"} | {d for d in drivers_of(indexes, drivers) if d}
@@ -407,6 +412,8 @@ def build_incidents(con: duckdb.DuckDBPyConnection, entity_map: EntityMap, findi
                        "members": len(grouping["finding_ids"]), "present": len(members)} if grouping else None),
             "primary_finding_id": primary["finding_id"], "finding_ids": [m["finding_id"] for m in members],
             "finding_count": len(members), "category": category, "secondary_categories": secondary,
+            "core_finding_ids": [m["finding_id"] for m in core_members],
+            "background": background_groups(members, [m["finding_id"] for m in core_members], e.get("actor")),
             "concern_score": score, "concern_level": concern_level(score), "headline": text, "facts": facts,
             "shape": e["shape"], "actor": e.get("actor"), "actor_department": e.get("actor_department"),
             "distinct_users": e["distinct_users"], "top_share": e["top_share"], "systems": touched,

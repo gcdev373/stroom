@@ -299,7 +299,23 @@ export interface EntityFinding {
     summary: string | null; rule_id: string | null; active: boolean } | null;
 }
 
+/** Earlier activity by the same person that sits behind an incident: one tick adds the whole group to the incident. */
+export interface BackgroundGroup {
+  key: string; label: string; count: number; first: string; last: string;
+  /** How many of its findings are still open, and whether the analyst has added the group to the incident. */
+  open: number; added: boolean; findings: EntityFinding[];
+}
+
+/** The same, on an incident's own page: every finding (not only the open ones), with how many are closed. */
+export interface IncidentBackground {
+  key: string; label: string; count: number; first: string; last: string; kind: string; measure: string; action: string;
+  added: boolean; closed: number;
+  findings: Pick<Finding, 'finding_id' | 'kind' | 'grain' | 'entity_dim' | 'entity' | 'action' | 'measure' | 'bucket' | 'value' | 'expected' | 'source_health'>[];
+}
+
 export interface EntityGroup {
+  /** Earlier activity behind this incident (its findings are not in ``findings``), each group addable with one tick. */
+  background: BackgroundGroup[];
   incident_id: string | null; headline: string; concern_level: number; category: string | null;
   tier: 'about' | 'incident' | 'context'; findings: EntityFinding[];
   /** How many findings the incident has in all (some may not relate to this entity), and the reason all shown share. */
@@ -310,7 +326,7 @@ export interface EntityGroup {
 
 export interface EntityView {
   kind: string; name: string; node: string;
-  counts: { open: number; about: number; incident: number; context: number; closed: number; suppressed: number };
+  counts: { open: number; about: number; incident: number; earlier: number; context: number; closed: number; suppressed: number };
   groups: EntityGroup[]; history: EntityFinding[]; history_total: number;
   rules: { rule_id: string; kind: string; reason: string | null; user: string; created: string }[];
   notes: EntityNote[];
@@ -387,6 +403,9 @@ export interface Incident {
   group?: IncidentGroup | null;
   /** How many of its findings a decision has closed (some, when the decision covered a selection). */
   closed_count?: number;
+  /** The findings that are the event itself, and what a decision on the incident covers (core plus added background). */
+  core_finding_ids?: string[];
+  effective_finding_ids?: string[];
   incident_id: string;
   rank: number;
   category: string;
@@ -473,6 +492,8 @@ export interface IncidentView {
   centres: string[];
   /** Findings of this incident that a decision has closed (a decision over a selection closes only some). */
   closed_finding_ids: string[];
+  /** Earlier activity by the same person, as groups the analyst can add to the incident. */
+  background: IncidentBackground[];
   series: Series;
   findings: Finding[];
   auto_pivots: AutoPivot[];

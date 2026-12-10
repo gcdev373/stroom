@@ -62,6 +62,11 @@ class MarkLive(BaseModel):
     expected_actions: list[str] | None = None
 
 
+class BackgroundBody(BaseModel):
+    group: str = Field(max_length=200)
+    include: bool
+
+
 class SelectionBody(BaseModel):
     finding_ids: list[str] = Field(min_length=1, max_length=500)
 
@@ -183,6 +188,11 @@ def create_app(config: AppConfig | None = None, entity_map: EntityMap | None = N
     def open_incident_session(incident_id: str, finding: str | None = None,
                               user: str = Depends(current_user)) -> dict[str, Any]:
         return incidents.open_session(incident_id, user, finding)
+
+    @app.post("/api/incidents/{incident_id}/background")
+    def set_background(incident_id: str, body: BackgroundBody, user: str = Depends(current_user)) -> dict[str, Any]:
+        """Add (or take back) a group of earlier activity as part of this incident: one tick for the whole group."""
+        return incidents.set_background(incident_id, body.group, body.include, user)
 
     @app.get("/api/source-health")
     def source_health() -> dict[str, Any]:

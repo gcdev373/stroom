@@ -10,6 +10,7 @@ import { GraphTile } from './GraphTile';
 import { AutoPivotCard, EventHealthPanel, Story } from './IncidentParts';
 import { StagePanel } from './StagePanel';
 import { go, replace } from './router';
+import { EarlierActivity } from './EarlierActivity';
 import { GroupNote } from './GroupNote';
 import { Triage } from './Triage';
 import type { AssessmentStatus, Ontology, PivotSpec, ProposedStep } from './types';
@@ -101,6 +102,7 @@ export function IncidentPage({ incidentId, step, focus = null, ontology }: {
       <a href={`#/category/${incident.category}`} className="link">← {incident.category.replace('_', ' ')}</a>
       <Story incident={incident} centres={view.centres} closed={view.closed_finding_ids.length} />
       {incident.group && <GroupNote group={incident.group} onChanged={reload} />}
+      <EarlierActivity incidentId={incident.incident_id} groups={view.background ?? []} onChanged={reload} />
       {view.stages && <StagePanel incident={incident} stages={view.stages} />}
       <EventHealthPanel incident={incident} />
       <GapPanel incident={incident} gaps={view.gaps} />
@@ -125,9 +127,9 @@ export function IncidentPage({ incidentId, step, focus = null, ontology }: {
         onRunStep={(s) => investigate(s.spec)}
         onOpenEvidence={(id) => { if (autoIds[id] !== undefined) go({ name: 'incident', incidentId, step: autoIds[id], focus }); }} />
       <p><button onClick={() => investigate(null)}>Investigate further and record a decision</button></p>
-      {view.findings.length > 1 && (
-        <details className="panel"><summary>{view.findings.length} findings in this incident</summary>
-          <ul>{view.findings.map((f) => (
+      {(incident.core_finding_ids ?? incident.finding_ids).length > 1 && (
+        <details className="panel"><summary>{(incident.core_finding_ids ?? incident.finding_ids).length} findings in this incident</summary>
+          <ul>{view.findings.filter((f) => (incident.core_finding_ids ?? incident.finding_ids).includes(f.finding_id)).map((f) => (
             <li key={f.finding_id}>
               <a href={`#/incident/${incidentId}/finding/${f.finding_id}`}
                 className={f.finding_id === view.focus_finding_id ? 'current' : ''}>{findingTitle(f)}</a>{' '}

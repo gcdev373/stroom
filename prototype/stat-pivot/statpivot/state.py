@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS closures (
 CREATE TABLE IF NOT EXISTS incident_groups (
   group_id TEXT PRIMARY KEY, title TEXT, finding_ids TEXT NOT NULL, user TEXT NOT NULL, created TEXT NOT NULL,
   updated TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS background_added (
+  finding_id TEXT PRIMARY KEY, group_key TEXT NOT NULL, user TEXT NOT NULL, created TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (
   session_id TEXT PRIMARY KEY, finding_id TEXT NOT NULL, user TEXT NOT NULL, created TEXT NOT NULL,
   updated TEXT NOT NULL, trail TEXT NOT NULL);
@@ -490,6 +492,20 @@ class StateStore:
             raise StateError(f"No group {group_id}")
         self._write("DELETE FROM incident_groups WHERE group_id = ?", (group_id,))
         return found
+
+    # ------------------------------------------------------------------ background added to an incident
+
+    def added_background(self) -> set[str]:
+        """Findings an analyst has chosen to treat as part of the incident they sit behind."""
+        return {row["finding_id"] for row in self._rows("SELECT finding_id FROM background_added")}
+
+    def set_background(self, finding_ids: list[str], group_key: str, include: bool, user: str) -> None:
+        """Add (or take back) a group of background findings. Idempotent: adding twice records it once."""
+        for fid in finding_ids:
+            if include:
+                self._write("INSERT OR IGNORE INTO background_added VALUES (?, ?, ?, ?)", (fid, group_key, user, _now()))
+            else:
+                self._write("DELETE FROM background_added WHERE finding_id = ?", (fid,))
 
     # ------------------------------------------------------------------ closures
 

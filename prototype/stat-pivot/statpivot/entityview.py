@@ -182,24 +182,54 @@ class EntityViews:
                 "incident_id": row["incident_id"], "headline": row["incident_headline"] or row["entity"],
                 "concern_level": incident["concern_level"] if incident else 0,
                 "category": incident["category"] if incident else None,
-                "size": incident["finding_count"] if incident else 1,
+                "size": len(incident.get("core_finding_ids") or incident["finding_ids"]) if incident else 1,
+                "background": [],
                 "grouped": ({k: incident["group"][k] for k in ("group_id", "title", "user")}
                             if incident and incident.get("group") else None),
                 "findings": [], "tier": row["tier"]})
-            group["findings"].append(row)
             group["tier"] = min(group["tier"], row["tier"], key=TIERS.index)
+            core = set((incident or {}).get("core_finding_ids") or (incident or {}).get("finding_ids") or [row["finding_id"]])
+            if row["finding_id"] in core:                 # the rest of an incident's findings are its background
+                group["findings"].append(row)
+        added = self.state.added_background()
         for group in groups.values():
+            incident = incidents.get(group["incident_id"] or "")
+            if incident and group["tier"] != "context":                  # context shows only what touches the entity
+                have = {f["finding_id"] for f in group["findings"]}
+                for fid in incident.get("core_finding_ids") or []:        # the whole event, not only what touches this entity
+                    if fid not in have and fid in findings:
+                        extra = self._row(findings[fid], "incident", incident, held.get(fid),
+                                          "part of the same incident")
+                        if extra["state"] in ("open", "exceeded"):
+                            group["findings"].append(extra)
+                for bg in incident.get("background") or []:
+                    rows_bg = [self._row(findings[f], "background", incident, held.get(f), "earlier activity by the same person")
+                               for f in bg["finding_ids"] if f in findings]
+                    open_bg = [r for r in rows_bg if r["state"] in ("open", "exceeded")]
+                    if open_bg:
+                        group["background"].append({
+                            **{k: bg[k] for k in ("key", "label", "count", "first", "last")},
+                            "open": len(open_bg), "added": all(f in added for f in bg["finding_ids"]),
+                            "findings": sorted(open_bg, key=lambda r: r["bucket"], reverse=True)})
+            group["findings"].sort(key=lambda r: r["bucket"], reverse=True)         # newest first
             reasons = {f["why"] for f in group["findings"]}
             group["why"] = reasons.pop() if len(reasons) == 1 else None       # said once, not on every line
         ordered = sorted(groups.values(), key=lambda g: (TIERS.index(g["tier"]), -g["concern_level"], g["headline"]))
         profile = self.store.entity(kind, name) or {}
+        def earlier(row: dict[str, Any]) -> bool:
+            """Related only through the same person's history: shown as background, not as part of the event."""
+            incident = incidents.get(row["incident_id"] or "")
+            core = (incident or {}).get("core_finding_ids")
+            return bool(incident) and core is not None and row["finding_id"] not in core and row["tier"] != "context"
+
         node_rules = [r for r in self.state.list_rules() if node in rule_nodes(r)]
         notes = self.state.notes_by_node().get(node, [])
         return {
             "kind": kind, "name": name, "node": node,
             "counts": {"open": sum(1 for r in live if r["tier"] != "context"),
-                       "about": sum(1 for r in live if r["tier"] == "about"),
-                       "incident": sum(1 for r in live if r["tier"] == "incident"),
+                       "about": sum(1 for r in live if r["tier"] == "about" and not earlier(r)),
+                       "incident": sum(1 for r in live if r["tier"] == "incident" and not earlier(r)),
+                       "earlier": sum(1 for r in live if earlier(r)),
                        "context": sum(1 for r in live if r["tier"] == "context"),
                        "closed": sum(1 for r in done if r["state"] == "closed"),
                        "suppressed": sum(1 for r in done if r["state"] == "suppressed")},

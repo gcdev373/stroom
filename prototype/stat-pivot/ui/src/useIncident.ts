@@ -64,9 +64,9 @@ export function useIncident(incidentId: string, focus: string | null = null) {
   }, [incidentId, focus]);
 
   /** Reload the incident's view (after a rename, say) without touching its assessment. */
-  const reload = useCallback(() => {
-    api.incident(incidentId, focus).then(setView).catch((e) => setError((e as Error).message));
-  }, [incidentId, focus]);
+  const reload = useCallback(() => (
+    api.incident(incidentId, focus).then(setView).catch((e) => setError((e as Error).message))
+  ), [incidentId, focus]);
 
   return { view, assessment, session, error, restart: () => start(true), openSession, reload };
 }

@@ -60,7 +60,8 @@ def test_the_list_can_be_narrowed_by_kind_and_by_name(client):
 @slow
 def test_a_machine_in_an_attack_sees_the_whole_attack_as_an_incident_that_involves_it(client):
     page = _page(client, "machine", "wks-0412").json()
-    assert page["counts"]["open"] == page["counts"]["about"] + page["counts"]["incident"]      # context is not "open"
+    c = page["counts"]
+    assert c["open"] == c["about"] + c["incident"] + c["earlier"]                              # context is not "open"
     attack = next(g for g in page["groups"] if "scanned" in g["headline"])
     assert attack["tier"] == "about" and attack["size"] == len(attack["findings"]) > 10
     assert {"about", "incident"} <= {f["tier"] for f in attack["findings"]}
@@ -75,7 +76,8 @@ def test_a_finding_that_only_touches_an_entity_is_context_and_says_why(client):
     assert context and all(f["tier"] == "context" and f["why"] for g in context for f in g["findings"])
     assert all(f["state"] == "open" for g in context for f in g["findings"])
     listed = next(e for e in _list(client)["entities"] if e["name"] == "wks-0412")
-    assert listed["open"] == page["counts"]["about"] + page["counts"]["incident"]       # context does not count
+    c = page["counts"]
+    assert listed["open"] == c["about"] + c["incident"] + c["earlier"]                  # context does not count
 
 
 @slow

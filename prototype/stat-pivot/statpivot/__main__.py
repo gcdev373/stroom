@@ -6,6 +6,7 @@ Commands:
   generate      Generate the synthetic world into the data directory.
   trawl         Compute statistics, baselines, source health and ranked findings.
   build         entity-map + generate + trawl.
+  reset         Put the system back to a known state (asks before anything irreversible; --dry-run to see).
   export-events Write generated events as event-logging JSON (one Event per line) for loading into Stroom.
   smoke-llm     Day-0 check of the configured LLM endpoint (tool calls, structured output, streaming ...).
 """
@@ -101,6 +102,12 @@ def cmd_smoke_llm(config, _args) -> int:
     return 0 if all(result.ok for result in results) else 1
 
 
+def cmd_reset(config, args) -> int:
+    from statpivot import reset
+
+    return reset.run(config, args)
+
+
 def cmd_serve(config, args) -> int:
     import uvicorn
 
@@ -127,6 +134,9 @@ def main(argv: list[str] | None = None) -> int:
     export.add_argument("--out", required=True)
     export.add_argument("--limit", type=int)
     sub.add_parser("smoke-llm")
+    from statpivot import reset as reset_command
+
+    reset_command.add_arguments(sub.add_parser("reset", help="reset the state database and/or the data, with questions"))
     serve = sub.add_parser("serve")
     # Loopback by default: exposing it needs a deliberate choice (and real authentication in front of it).
     serve.add_argument("--host", default="127.0.0.1")
@@ -141,6 +151,7 @@ def main(argv: list[str] | None = None) -> int:
     handlers = {
         "config": cmd_config, "entity-map": cmd_entity_map, "generate": cmd_generate, "trawl": cmd_trawl,
         "build": cmd_build, "export-events": cmd_export_events, "smoke-llm": cmd_smoke_llm, "serve": cmd_serve,
+        "reset": cmd_reset,
     }
     return handlers[args.command](config, args)
 

@@ -57,6 +57,7 @@ class Store:
         self.rules_provider: Callable[[], dict[str, int]] = lambda: {}
         self.notes_provider: Callable[[], dict[str, list[dict[str, Any]]]] = lambda: {}
         self.groups_provider: Callable[[], list[dict[str, Any]]] = lambda: []
+        self.added_provider: Callable[[], set[str]] = lambda: set()
         self.reload()
 
     def reload(self) -> None:
@@ -126,12 +127,23 @@ class Store:
         exceeded = {row["finding_id"] for row in self.query("SELECT finding_id FROM findings WHERE status = 'rule_exceeded'")}
         return closed - exceeded
 
+    def effective_ids(self, doc: dict[str, Any]) -> list[str]:
+        """What a decision on the incident covers: its core, plus any background groups the analyst added. Older
+        incidents (built before the core was recorded) are covered whole."""
+        core = doc.get("core_finding_ids")
+        if core is None:
+            return list(doc["finding_ids"])
+        added = self.added_provider()
+        later = [f for g in doc.get("background") or [] for f in g["finding_ids"] if f in added]
+        return list(dict.fromkeys(core + later))
+
     def _incident(self, row: dict[str, Any]) -> dict[str, Any]:
         doc = json.loads(row["doc"])
         status = row["status"]
         closed_ids_now = self.closed_ids()
-        if status != "suppressed" and doc["finding_ids"] and set(doc["finding_ids"]) <= closed_ids_now:
-            status = "closed"                      # the whole incident was closed by a decision
+        doc = {**doc, "effective_finding_ids": self.effective_ids(doc)}
+        if status != "suppressed" and doc["effective_finding_ids"] and set(doc["effective_finding_ids"]) <= closed_ids_now:
+            status = "closed"                      # everything the incident is (its core and what was added) is closed
         group = doc.get("group")
         if group:
             # The title can be edited without re-trawling: show the group's current one.
@@ -140,7 +152,7 @@ class Store:
                 title = current.get("title")
                 doc = {**doc, "group": {**group, "title": title},
                        "headline": title or group.get("auto_headline") or doc["headline"]}
-        closed_now = closed_ids_now & set(doc["finding_ids"])
+        closed_now = closed_ids_now & set(doc["effective_finding_ids"])
         return {**doc, "status": status, "rank": row["rank"], "closed_count": len(closed_now)}
 
     def list_incidents(self, category: str | None = None, include_suppressed: bool = False,
